@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kuntify
+GenericName=Music Player
+Comment=Independent Spotify client
+Exec=Kuntify
+Icon=kuntify.player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;spotify;player;streaming;
+StartupNotify=true
+StartupWMClass=kuntify.player

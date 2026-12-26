@@ -1,0 +1,45 @@
+app-id: kuntify.player
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: Kuntify
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --own-name=org.mpris.MediaPlayer2.rustify
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-music:ro
+  - --filesystem=xdg-run/discord-ipc-0
+modules:
+  - name: rustify
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/rustify/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo --offline fetch --locked --manifest-path Cargo.toml --verbose
+      - cargo --offline build --locked --release --workspace --verbose
+      - install -Dm755 target/release/Kuntify /app/bin/Kuntify
+      - install -Dm755 target/release/rustify-cli /app/bin/rustify-cli
+      - install -Dm644 kuntify.player.desktop /app/share/applications/kuntify.player.desktop
+      - install -Dm644 kuntify.player.metainfo.xml /app/share/metainfo/kuntify.player.metainfo.xml
+      - install -Dm644 assets/kuntify_logo_512.png /app/share/icons/hicolor/512x512/apps/kuntify.player.png
+      - install -Dm644 LICENSE /app/share/licenses/kuntify.player/LICENSE
+      - install -Dm644 crates/rustify-core/src/playplay/data/NOTICE.md /app/share/licenses/kuntify.player/PLAYPLAY_NOTICE.md
+    sources:
+      - type: git
+        url: https://github.com/Davidonchik/rustify.git
+        tag: v0.1.8
+      - cargo-sources.json
+      - type: file
+        path: kuntify.player.desktop
+      - type: file
+        path: kuntify.player.metainfo.xml
