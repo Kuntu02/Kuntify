@@ -114,8 +114,9 @@ struct Kuntify {
     mini: mini::MiniWindow,
     /// Last playback state, so the mini player can open when a song starts.
     mini_was_playing: bool,
-    mini_spectrum: rustify_player::Spectrum,
-    mini_levels: [f32; 8],
+    // The main X was used while the floating window was still open. A
+    // minimize or a tray hide is not a close, even when Windows hides both.
+    waiting_for_mini: bool,
 }
 /// The smallest window the layout is made for, in points.
 const MIN_SIZE: (f32, f32) = (980., 680.);
@@ -129,6 +130,27 @@ fn display_scale(points: f32) -> f32 {
 fn signed_out() -> PathBuf {
     user_data::data_dir().join("signed-out")
 }
+#[derive(Debug, PartialEq, Eq)]
+enum CloseAction { Exit, KeepMini, Tray }
+
+fn main_close_action(force: bool, mini: bool, setting: CloseBehavior) -> CloseAction {
+    if force { CloseAction::Exit }
+    else if setting == CloseBehavior::MinimizeToTray { CloseAction::Tray }
+    else if mini { CloseAction::KeepMini }
+    else { CloseAction::Exit }
+}
+
+#[test]
+fn independent_close_buttons() {
+    use CloseAction::*;
+    assert_eq!(main_close_action(false, true, CloseBehavior::Quit), KeepMini);
+    assert_eq!(main_close_action(false, false, CloseBehavior::Quit), Exit);
+    assert_eq!(main_close_action(false, true, CloseBehavior::MinimizeToTray), Tray);
+    assert_eq!(main_close_action(false, false, CloseBehavior::MinimizeToTray), Tray);
+    assert_eq!(main_close_action(true, true, CloseBehavior::MinimizeToTray), Exit);
+    assert_eq!(main_close_action(true, true, CloseBehavior::Quit), Exit);
+}
+
 impl Kuntify {
     /// Measures the monitor of the window. Returns whether that changes how large things are.
     fn measure_display(&mut self) -> bool {
@@ -151,22 +173,9 @@ impl Kuntify {
         if !float_mini::is_open() {
             return;
         }
-        let playing = self.desk.as_ref().is_some_and(|d| d.audio.is_playing());
-        if playing {
-            let edges = [60., 120., 250., 500., 1000., 2000., 4000., 8000., 14000.];
-            let Kuntify { desk, mini_spectrum, mini_levels, .. } = self;
-            if let Some(d) = desk.as_ref() {
-                mini_spectrum.read(d.player.equalizer(), &edges, mini_levels);
-            }
-        } else {
-            self.mini_levels = [0.14; 8];
-        }
         let Some(d) = self.desk.as_ref() else { return };
         let song = d.audio.now_playing.clone();
         let look = appearance::current();
-        let (_, bg) = look.bg_pair();
-        let text = if look.dark() { 0xffffff } else { 0x141414 };
-        let muted = if look.dark() { 0xe4e4e4 } else { 0x3a3a3a };
         let mut position_ms = d.audio.position_ms;
         if float_mini::shows_progress() {
             let step = if game_mode::active() { 500 } else { 250 };
@@ -199,18 +208,13 @@ impl Kuntify {
             position_ms,
             duration_ms: d.audio.duration_ms,
             accent: look.effective_accent(),
-            bg: bg.to_hex() & 0xffffff,
-            text,
-            muted_text: muted,
-            corner: look.corner,
-            font: look.font_size,
             dark: look.dark(),
-            look: look.look_id(),
+            reduce_motion: d.extra.reduce || !look.animations,
             style: d.extra.mini_style.clamp(5, 12),
-            levels: self.mini_levels,
         });
     }
-    fn reveal_main(&self) {
+    fn reveal_main(&mut self) {
+        self.waiting_for_mini = false;
         if let Some(w) = self.window.as_deref() {
             w.set_visible(true);
             w.set_minimized(false);
@@ -218,7 +222,7 @@ impl Kuntify {
         }
         tray::set_visible(true);
     }
-    fn pump_float(&mut self, ctx: &mut Context) {
+    fn pump_float(&mut self, mut ctx: Option<&mut Context>) {
         self.publish_float();
         let mut reveal = false;
         if let Some(d) = self.desk.as_mut() {
@@ -229,36 +233,26 @@ impl Kuntify {
                     float_mini::Command::Previous => d.skip(-1),
                     float_mini::Command::Like => {
                         if let Some(t) = d.audio.now_playing.clone() {
-                            d.like(ctx, &t);
+                            if let Some(ctx) = ctx.as_deref_mut() {
+                                d.like(ctx, &t);
+                            } else {
+                                d.like_quiet(&t);
+                            }
                         }
                     }
                     float_mini::Command::Seek(ms) => d.seek_active(ms),
                     float_mini::Command::Shuffle => d.toggle_shuffle_active(),
                     float_mini::Command::Repeat => d.cycle_repeat_active(),
                     float_mini::Command::Volume(volume) => d.set_volume_active(volume.clamp(0., 1.)),
-                    float_mini::Command::Mute => {
-                        let volume = d.extra.toggle_mute(d.audio.volume);
-                        d.set_volume_active(volume);
+                    float_mini::Command::VolumeSteps(steps) => {
+                        d.set_volume_active((d.audio.volume + steps as f32 * 0.05).clamp(0., 1.));
                     }
-                    float_mini::Command::Close => {
-                        float_mini::close();
-                        reveal = true;
-                    }
+                    float_mini::Command::Mute => d.mute(),
                     float_mini::Command::ShowMain => reveal = true,
                     float_mini::Command::Pin(_) => {}
                     float_mini::Command::Accent(hex) => {
                         d.extra.appearance.accent = hex;
                         d.extra.appearance.from_art = false;
-                        appearance::set(d.extra.appearance);
-                        css::set_colors(d.extra.colors);
-                        d.save();
-                    }
-                    float_mini::Command::Theme(mode) => {
-                        d.extra.appearance.background = match mode {
-                            1 => appearance::BackgroundMode::Light,
-                            3 | 4 => d.extra.appearance.cycle_background(),
-                            _ => appearance::BackgroundMode::Dark,
-                        };
                         appearance::set(d.extra.appearance);
                         css::set_colors(d.extra.colors);
                         d.save();
@@ -275,67 +269,7 @@ impl Kuntify {
         self.publish_float();
         if reveal {
             self.reveal_main();
-            ctx.show_window();
-            tray::set_visible(true);
-        }
-    }
-    fn pump_float_hidden(&mut self) {
-        self.publish_float();
-        let mut show = false;
-        if let Some(d) = self.desk.as_mut() {
-            while let Some(cmd) = float_mini::poll() {
-                match cmd {
-                    float_mini::Command::Toggle => d.toggle(),
-                    float_mini::Command::Next => d.skip(1),
-                    float_mini::Command::Previous => d.skip(-1),
-                    float_mini::Command::Like => {
-                        if let Some(t) = d.audio.now_playing.clone() {
-                            d.like_quiet(&t);
-                        }
-                    }
-                    float_mini::Command::Seek(ms) => d.seek_active(ms),
-                    float_mini::Command::Shuffle => d.toggle_shuffle_active(),
-                    float_mini::Command::Repeat => d.cycle_repeat_active(),
-                    float_mini::Command::Volume(volume) => d.set_volume_active(volume.clamp(0., 1.)),
-                    float_mini::Command::Mute => {
-                        let volume = d.extra.toggle_mute(d.audio.volume);
-                        d.set_volume_active(volume);
-                    }
-                    float_mini::Command::Close => {
-                        float_mini::close();
-                        show = true;
-                    }
-                    float_mini::Command::ShowMain => show = true,
-                    float_mini::Command::Pin(_) => {}
-                    float_mini::Command::Accent(hex) => {
-                        d.extra.appearance.accent = hex;
-                        d.extra.appearance.from_art = false;
-                        appearance::set(d.extra.appearance);
-                        css::set_colors(d.extra.colors);
-                        d.save();
-                    }
-                    float_mini::Command::Theme(mode) => {
-                        d.extra.appearance.background = match mode {
-                            1 => appearance::BackgroundMode::Light,
-                            3 | 4 => d.extra.appearance.cycle_background(),
-                            _ => appearance::BackgroundMode::Dark,
-                        };
-                        appearance::set(d.extra.appearance);
-                        css::set_colors(d.extra.colors);
-                        d.save();
-                    }
-                    float_mini::Command::Style(style) => {
-                        d.extra.mini_style = style.clamp(5, 12);
-                        d.save();
-                    }
-                }
-            }
-        } else {
-            while float_mini::poll().is_some() {}
-        }
-        self.publish_float();
-        if show {
-            self.reveal_main();
+            if let Some(ctx) = ctx { ctx.show_window(); }
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
@@ -369,11 +303,15 @@ impl Kuntify {
                 }
             }
         }
-        self.pump_float(ctx);
+        self.pump_float(Some(ctx));
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx)
         }
-        if quit {
+        if show {
+            self.waiting_for_mini = false;
+        }
+        if quit || (self.waiting_for_mini && !float_mini::is_open()) {
+            self.waiting_for_mini = false;
             ctx.host_commands.push(HostCommand::Close);
         } else if show {
             ctx.show_window();
@@ -396,6 +334,7 @@ impl Kuntify {
     }
     /// Everything that is quick. The slow rest is in `closed`, once the window is gone.
     fn shutdown(&mut self) {
+        float_mini::shutdown();
         if let Some(d) = self.desk.as_mut() {
             d.save();
             d.player.stop();
@@ -661,34 +600,11 @@ impl Kuntify {
             .as_ref()
             .map(|d| d.extra.startup_sound())
             .unwrap_or(true);
-        if let Some(frame) = welcome::main_frame(visible, game, ctx.theme.reduce_motion) {
+        if let Some(frame) = welcome::main_frame(visible, game, ctx.theme.reduce_motion || !appearance::current().animations) {
             welcome::maybe_chime(sound_on, playing, game);
             ctx.request_repaint();
-            let screen = ctx.screen;
-            let id = Id::new("welcome-splash");
-            let layer = ctx.layer(id, Order::Tooltip);
-            let mut ui = Ui::new(ctx, layer, id, screen);
-            ui.clip = screen;
             let look = appearance::current();
-            let (top, bottom) = look.bg_pair();
-            ui.opacity = frame.cover;
-            ui.painter().gradient(screen, 0., top, bottom, vec2(1., 0.35));
-            let side = 108. * frame.scale;
-            let logo = Rect::from_center_size(
-                vec2(screen.center().x, screen.center().y - 28.),
-                vec2(side, side),
-            );
-            ui.opacity = frame.content;
-            logo::draw(&mut ui, logo);
-            let label = rect(screen.left() + 24., logo.bottom() + 18., screen.width() - 48., 36.);
-            center(
-                &mut ui,
-                label,
-                welcome::TEXT,
-                22.,
-                Weight::Bold,
-                Color::WHITE,
-            );
+            welcome::paint_main(ctx, frame, look.effective_accent(), look.dark());
         } else if game {
             welcome::maybe_chime(false, false, true);
         } else if float_mini::is_open() {
@@ -696,6 +612,25 @@ impl Kuntify {
         }
     }
 }
+fn setup_fonts(ctx: &mut Context) {
+    for font in [
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
+        include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
+    ] {
+        ctx.text.add_font(font.to_vec());
+    }
+    ctx.text.sans = "Spotify Mix UI".into();
+    ctx.text.title = "Spotify Mix UI Title".into();
+    ctx.text.sans_cyrillic = "Spotify Mix UI Cyrillic".into();
+    ctx.text.title_cyrillic = "Spotify Mix UI Title Cyrillic".into();
+}
+
 impl App for Kuntify {
     fn zoom(&self) -> f32 {
         // Spotify's 100 % is about a step smaller than the glass layout's usual size.
@@ -751,7 +686,7 @@ impl App for Kuntify {
             }
             d.pump_hotkeys_wake(None);
         }
-        self.pump_float_hidden();
+        self.pump_float(None);
     }
     fn frame_limit(&self) -> Option<Duration> {
         if game_mode::active() {
@@ -786,7 +721,6 @@ impl App for Kuntify {
     }
     fn woken(&mut self, ctx: &mut Context) {
         self.pump_tray(ctx);
-        self.pump_float(ctx);
         // A covered window gets no frames, and the next song still needs its transition.
         if let Some(d) = self.desk.as_mut() {
             d.local = d.player.snapshot();
@@ -806,22 +740,7 @@ impl App for Kuntify {
         ctx.theme.accent = ACCENT;
         ctx.theme.body_size = 15.;
         ctx.theme.scroll_bars = true;
-        for font in [
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").as_slice(),
-            include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").as_slice(),
-        ] {
-            ctx.text.add_font(font.to_vec());
-        }
-        ctx.text.sans = "Spotify Mix UI".into();
-        ctx.text.title = "Spotify Mix UI Title".into();
-        ctx.text.sans_cyrillic = "Spotify Mix UI Cyrillic".into();
-        ctx.text.title_cyrillic = "Spotify Mix UI Title Cyrillic".into();
+        setup_fonts(ctx);
         self.apply_skin(ctx);
         ctx.theme.reduce_motion = self.stored_reduce;
         ctx.quality = Quality::Reduced;
@@ -893,7 +812,7 @@ impl App for Kuntify {
             } else {
                 d.shell(ctx, self.glow.unwrap());
                 if std::mem::take(&mut d.v.mini_requested) {
-                    float_mini::open();
+                    float_mini::open(d.extra.mini_style);
                     ctx.request_repaint();
                 }
                 let playing = d.audio.is_playing();
@@ -901,13 +820,13 @@ impl App for Kuntify {
                     w.is_visible() != Some(false) && w.is_minimized() != Some(true)
                 });
                 if d.extra.mini_auto && app_open && playing && !self.mini_was_playing && !float_mini::is_open() {
-                    float_mini::open();
+                    float_mini::open(d.extra.mini_style);
                     ctx.request_repaint();
                 }
                 self.mini_was_playing = playing;
                 #[cfg(feature = "lab")]
                 if std::env::var_os("KUNTIFY_MINI").is_some() && !float_mini::is_open() {
-                    float_mini::open();
+                    float_mini::open(d.extra.mini_style);
                 }
             }
             d.windows(self.window.as_deref());
@@ -992,16 +911,18 @@ impl App for Kuntify {
             ctx.request_repaint();
             return false;
         }
-        let keep = !tray::exiting()
-            && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting());
-        if keep {
-            // The main window hides. The mini player stays, and opens if it was closed.
-            if self.desk.is_some() && !float_mini::is_open() {
-                float_mini::open();
+        if let Some(d) = &self.desk {
+            let force = tray::exiting() || d.updater.installed || d.updater.restarting();
+            match main_close_action(force, float_mini::is_open(), d.extra.close_behavior) {
+                CloseAction::Exit => {}
+                action => {
+                    self.waiting_for_mini = action == CloseAction::KeepMini;
+                    ctx.hide_window();
+                    tray::set_visible(false);
+                    ctx.request_repaint();
+                    return false;
+                }
             }
-            ctx.hide_window();
-            ctx.request_repaint();
-            return false;
         }
         self.shutdown();
         true
@@ -1048,12 +969,6 @@ fn run_app() -> Result<(), String> {
     let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
-    let mini_flag = user_data::data_dir().join("mini-default-0.2.0-alpha.6");
-    if !mini_flag.exists() {
-        let _ = std::fs::remove_file(user_data::data_dir().join("miniplayer.json"));
-        let _ = std::fs::create_dir_all(user_data::data_dir());
-        let _ = std::fs::write(&mini_flag, b"1");
-    }
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
     appearance::set(stored.as_ref().map_or_else(appearance::Appearance::default, |e| e.appearance));
     css::set_skin(stored.as_ref().and_then(|e| e.skin).unwrap_or(Skin::Kuntify));
@@ -1076,8 +991,7 @@ fn run_app() -> Result<(), String> {
         stored_skin: Some(stored.as_ref().and_then(|e| e.skin).unwrap_or(Skin::Kuntify)),
         mini: mini::MiniWindow::default(),
         mini_was_playing: false,
-        mini_spectrum: rustify_player::Spectrum::default(),
-        mini_levels: [0.16; 8],
+        waiting_for_mini: false,
     };
     let result = run(
         Options {

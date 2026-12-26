@@ -33,8 +33,7 @@ fn login_screens() {
         stored_skin: Some(Skin::Glass),
         mini: mini::MiniWindow::default(),
         mini_was_playing: false,
-        mini_spectrum: rustify_player::Spectrum::default(),
-        mini_levels: [0.16; 8],
+        waiting_for_mini: false,
     };
     let save = |h: &Headless, name: &str| {
         if let Some(dir) = std::env::var_os("RUSTIFY_SETUP_SHOTS") {

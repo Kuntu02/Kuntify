@@ -4,12 +4,12 @@ use cosmic_text::{Attrs, Buffer, Color as TextColor, Family, FontSystem, Metrics
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, Rect, SpreadMode,
-    Stroke, Transform,
+    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, Rect, SpreadMode, Transform,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
+    Music,
     Play,
     Pause,
     Prev,
@@ -25,8 +25,8 @@ pub enum Glyph {
     Pin,
     PinOff,
     Back,
-    Moon,
-    Sun,
+    Expand,
+    Collapse,
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +61,6 @@ pub struct Scene<'a> {
     pub dpi: f32,
     pub dark: bool,
     pub accent: u32,
-    pub bg: u32,
     pub text: u32,
     pub muted: u32,
     pub title: &'a str,
@@ -92,15 +91,13 @@ pub struct Scene<'a> {
     pub pin: RectI,
     pub back: RectI,
     pub close: RectI,
-    pub theme: RectI,
+    pub toggle: RectI,
+    pub percent: RectI,
+    pub pinned: bool,
     pub eq: RectI,
-    pub levels: [f32; 8],
     pub hover: bool,
-    pub pressed: Option<u8>,
     pub island: bool,
     pub expanded: bool,
-    pub large: bool,
-    pub show_chrome: bool,
     pub logo: RectI,
     pub look: u8,
     pub logo_hover: bool,
@@ -118,9 +115,15 @@ fn fonts() -> &'static Mutex<Fonts> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     FONTS.get_or_init(|| {
         let mut system = FontSystem::new();
-        system.db_mut().load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").to_vec());
-        system.db_mut().load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").to_vec());
-        system.db_mut().load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").to_vec());
+        system
+            .db_mut()
+            .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Regular.ttf").to_vec());
+        system
+            .db_mut()
+            .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUI-Cyrl-Bold.ttf").to_vec());
+        system
+            .db_mut()
+            .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").to_vec());
         Mutex::new(Fonts {
             system,
             cache: SwashCache::new(),
@@ -130,6 +133,7 @@ fn fonts() -> &'static Mutex<Fonts> {
 
 fn svg(glyph: Glyph) -> &'static str {
     match glyph {
+        Glyph::Music => include_str!("../../../assets/icons/lucide/list-music.svg"),
         Glyph::Play => include_str!("../../../assets/icons/lucide/play.svg"),
         Glyph::Pause => include_str!("../../../assets/icons/lucide/pause.svg"),
         Glyph::Prev => include_str!("../../../assets/icons/lucide/skip-back.svg"),
@@ -144,8 +148,8 @@ fn svg(glyph: Glyph) -> &'static str {
         Glyph::Pin => include_str!("../../../assets/icons/lucide/pin.svg"),
         Glyph::PinOff => include_str!("../../../assets/icons/lucide/pin-off.svg"),
         Glyph::Back => include_str!("../../../assets/icons/lucide/chevron-left.svg"),
-        Glyph::Moon => include_str!("../../../assets/icons/lucide/moon.svg"),
-        Glyph::Sun => include_str!("../../../assets/icons/lucide/sun.svg"),
+        Glyph::Expand => include_str!("../../../assets/icons/lucide/maximize-2.svg"),
+        Glyph::Collapse => include_str!("../../../assets/icons/lucide/minimize-2.svg"),
     }
 }
 
@@ -169,7 +173,12 @@ fn icon_pixels(glyph: Glyph, px: u32, color: u32, fill: bool) -> Option<Vec<u8>>
         }
     }
     let svg = tinted(glyph, color, fill);
-    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_str(
+        &svg,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )
+    .ok()?;
     let mut pixmap = Pixmap::new(px, px)?;
     let scale = px as f32 / 24.;
     resvg::render(&tree, Transform::from_scale(scale, scale), &mut pixmap.as_mut());
@@ -233,9 +242,9 @@ fn accent_gradient(accent: u32, look: u8) -> (u32, u32) {
         (ch(16) << 16) | (ch(8) << 8) | ch(0)
     };
     if look == 2 {
-        (mix(accent, 0xffffff, 0.62), 0xffffff)
+        (mix(accent, 0xffffff, 0.56), mix(accent, 0xffffff, 0.88))
     } else {
-        (mix(accent, 0x101218, 0.38), mix(accent, 0x050506, 0.84))
+        (mix(accent, 0x101218, 0.52), mix(accent, 0x101218, 0.82))
     }
 }
 
@@ -243,7 +252,7 @@ fn fill_grad_h(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, left: C
     let Some(path) = rounded(x, y, w, h, r) else { return };
     let Some(shader) = LinearGradient::new(
         Point::from_xy(x, y),
-        Point::from_xy(x + w, y),
+        Point::from_xy(x + w, y + h),
         vec![GradientStop::new(0., left), GradientStop::new(1., right)],
         SpreadMode::Pad,
         Transform::identity(),
@@ -256,55 +265,15 @@ fn fill_grad_h(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, left: C
     pix.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
-fn fill_grad(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, top: Color, bot: Color) {
-    let Some(path) = rounded(x, y, w, h, r) else { return };
-    let Some(shader) = LinearGradient::new(
-        Point::from_xy(x, y),
-        Point::from_xy(x, y + h),
-        vec![GradientStop::new(0., top), GradientStop::new(1., bot)],
-        SpreadMode::Pad,
-        Transform::identity(),
-    ) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.shader = shader;
-    paint.anti_alias = true;
-    pix.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-}
-
-fn stroke_round(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, color: Color) {
-    let Some(path) = rounded(x, y, w, h, r) else { return };
-    let mut paint = Paint::default();
-    paint.set_color(color);
-    paint.anti_alias = true;
-    let stroke = Stroke { width, ..Stroke::default() };
-    pix.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-}
-
-fn glow(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32, strength: f32) {
-    for i in 0..7 {
-        let t = i as f32 / 6.;
-        let grow = 2. + t * 14.;
-        fill_round(
-            pix,
-            x - grow,
-            y - grow + 2.,
-            w + grow * 2.,
-            h + grow * 2.,
-            r + grow,
-            rgba(color, strength * (1. - t) * 0.16),
-        );
-    }
-}
-
 fn blit_icon(pix: &mut Pixmap, rc: RectI, glyph: Glyph, color: u32, fill: bool, scale: f32) {
     if rc.empty() {
         return;
     }
     let side = rc.w().min(rc.h()) * 0.62 * scale;
     let px = side.round().max(8.) as u32;
-    let Some(src) = icon_pixels(glyph, px, color, fill) else { return };
+    let Some(src) = icon_pixels(glyph, px, color, fill) else {
+        return;
+    };
     let ox = (rc.cx() - px as f32 * 0.5).round() as i32;
     let oy = (rc.cy() - px as f32 * 0.5).round() as i32;
     let dw = pix.width() as i32;
@@ -332,7 +301,7 @@ fn blit_icon(pix: &mut Pixmap, rc: RectI, glyph: Glyph, color: u32, fill: bool, 
     }
 }
 
-fn glass_button(pix: &mut Pixmap, rc: RectI, dark: bool, accent: u32, hover: f32, press: f32, play: bool) {
+fn glass_button(pix: &mut Pixmap, rc: RectI, dark: bool, _accent: u32, hover: f32, press: f32, play: bool) {
     if rc.empty() {
         return;
     }
@@ -342,7 +311,7 @@ fn glass_button(pix: &mut Pixmap, rc: RectI, dark: bool, accent: u32, hover: f32
     let h = rc.h();
     let r = w.min(h) * 0.5;
     let mut face = if play {
-        if dark { 0xffffff } else { accent }
+        0xffffff
     } else if dark {
         0x243056
     } else {
@@ -361,14 +330,27 @@ fn draw_text(pix: &mut Pixmap, rc: RectI, text: &str, size: f32, weight: Weight,
     draw_text_aligned(pix, rc, text, size, weight, color, right, false);
 }
 
-fn draw_text_aligned(pix: &mut Pixmap, rc: RectI, text: &str, size: f32, weight: Weight, color: u32, right: bool, center: bool) {
+fn draw_text_aligned(
+    pix: &mut Pixmap,
+    rc: RectI,
+    text: &str,
+    size: f32,
+    weight: Weight,
+    color: u32,
+    right: bool,
+    center: bool,
+) {
     if rc.empty() || text.is_empty() {
         return;
     }
     let Ok(mut fonts) = fonts().lock() else { return };
     let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(size, size * 1.25));
     buffer.set_size(Some(rc.w()), Some(rc.h()));
-    let attrs = Attrs::new().family(Family::SansSerif).weight(weight);
+    buffer.set_wrap(cosmic_text::Wrap::None);
+    buffer.set_ellipsize(cosmic_text::Ellipsize::End(cosmic_text::EllipsizeHeightLimit::Lines(1)));
+    let attrs = Attrs::new()
+        .family(Family::Name("Spotify Mix UI Cyrillic"))
+        .weight(weight);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut fonts.system, false);
     let width = buffer.layout_runs().map(|run| run.line_w).fold(0., f32::max);
@@ -379,7 +361,11 @@ fn draw_text_aligned(pix: &mut Pixmap, rc: RectI, text: &str, size: f32, weight:
     } else {
         0.
     };
-    let fg = TextColor::rgb(((color >> 16) & 255) as u8, ((color >> 8) & 255) as u8, (color & 255) as u8);
+    let fg = TextColor::rgb(
+        ((color >> 16) & 255) as u8,
+        ((color >> 8) & 255) as u8,
+        (color & 255) as u8,
+    );
     let mut pixels = Vec::new();
     {
         let Fonts { system, cache } = &mut *fonts;
@@ -400,7 +386,7 @@ fn draw_text_aligned(pix: &mut Pixmap, rc: RectI, text: &str, size: f32, weight:
             for xx in 0..w as i32 {
                 let dx = rc.l + (x + xx as i32) + shift.round() as i32;
                 let dy = rc.t + y + yy as i32 + ((rc.h() - size * 1.25) * 0.5).round() as i32;
-                if dx < rc.l || dx >= rc.r || dy < 0 || dy >= dh || dx < 0 || dx >= dw {
+                if dx < rc.l || dx >= rc.r || dy < rc.t || dy >= rc.b || dy < 0 || dy >= dh || dx < 0 || dx >= dw {
                     continue;
                 }
                 let di = ((dy * dw + dx) * 4) as usize;
@@ -424,12 +410,18 @@ fn blit_art(pix: &mut Pixmap, rc: RectI, art: (u32, u32, &[u8]), radius: f32) {
     }
     let dw = rc.w().round().max(1.) as u32;
     let dh = rc.h().round().max(1.) as u32;
-    let Some(src) = image::RgbaImage::from_raw(aw, ah, rgba.to_vec()) else { return };
+    let Some(src) = image::RgbaImage::from_raw(aw, ah, rgba.to_vec()) else {
+        return;
+    };
     let scale = (dw as f32 / aw as f32).max(dh as f32 / ah as f32);
     let nw = ((aw as f32 * scale).ceil() as u32).max(dw);
     let nh = ((ah as f32 * scale).ceil() as u32).max(dh);
-    let big = image::imageops::resize(&src, nw, nh, image::imageops::FilterType::Lanczos3);
-    let crop = image::imageops::crop_imm(&big, (nw - dw) / 2, (nh - dh) / 2, dw, dh).to_image();
+    let crop = if (aw, ah) == (dw, dh) {
+        src
+    } else {
+        let big = image::imageops::resize(&src, nw, nh, image::imageops::FilterType::Lanczos3);
+        image::imageops::crop_imm(&big, (nw - dw) / 2, (nh - dh) / 2, dw, dh).to_image()
+    };
     let mut mask = Pixmap::new(dw, dh).unwrap();
     fill_round(&mut mask, 0., 0., dw as f32, dh as f32, radius, Color::WHITE);
     let pw = pix.width() as i32;
@@ -468,73 +460,26 @@ fn bar(pix: &mut Pixmap, rc: RectI, t: f32, accent: u32, muted: u32) {
     let filled = rc.w() * t.clamp(0., 1.);
     if filled > 1. {
         fill_round(pix, rc.l as f32, y, filled, h, h * 0.5, rgba(accent, 0.95));
-        let knob = h * 1.7;
-        fill_round(pix, rc.l as f32 + filled - knob * 0.5, rc.cy() - knob * 0.5, knob, knob, knob * 0.5, rgba(0xffffff, 0.95));
     }
+    let knob = h * 2.;
+    fill_round(
+        pix,
+        rc.l as f32 + filled - knob * 0.5,
+        rc.cy() - knob * 0.5,
+        knob,
+        knob,
+        knob * 0.5,
+        rgba(accent, 1.),
+    );
 }
 
 fn clock(ms: u64, remain: bool) -> String {
     let secs = ms / 1000;
     let text = format!("{}:{:02}", secs / 60, secs % 60);
-    if remain { format!("-{text}") } else { text }
-}
-
-fn mesh_colors(art: Option<(u32, u32, &[u8])>, accent: u32, dark: bool) -> [u32; 3] {
-    let mut samples = [accent, mix(accent, 0x7a3cff, 0.45), mix(accent, 0xff4fa3, 0.35)];
-    if let Some((w, h, px)) = art {
-        if w > 2 && h > 2 && px.len() >= (w * h * 4) as usize {
-            let at = |x: u32, y: u32| {
-                let i = ((y * w + x) * 4) as usize;
-                ((px[i] as u32) << 16) | ((px[i + 1] as u32) << 8) | px[i + 2] as u32
-            };
-            samples[0] = at(w / 5, h / 5);
-            samples[1] = at(w / 2, h / 2);
-            samples[2] = at(w * 4 / 5, h * 3 / 4);
-        }
-    }
-    if dark {
-        [mix(samples[0], 0x0b1a3a, 0.28), mix(samples[1], 0x1a1040, 0.22), mix(samples[2], 0x3a1460, 0.18)]
+    if remain {
+        format!("-{text}")
     } else {
-        [mix(samples[0], 0xffffff, 0.42), mix(samples[1], 0xfff4fb, 0.38), mix(samples[2], 0xf4f7ff, 0.34)]
-    }
-}
-
-fn blit_wash(pix: &mut Pixmap, rc: RectI, art: (u32, u32, &[u8]), radius: f32) {
-    let (aw, ah, rgba) = art;
-    if aw == 0 || ah == 0 || rc.empty() {
-        return;
-    }
-    let Some(src) = image::RgbaImage::from_raw(aw, ah, rgba.to_vec()) else { return };
-    let small = image::imageops::resize(&src, 28, 28, image::imageops::FilterType::Triangle);
-    let blurred = image::imageops::blur(&small, 2.2);
-    let dw = rc.w().round().max(1.) as u32;
-    let dh = rc.h().round().max(1.) as u32;
-    let big = image::imageops::resize(&blurred, dw, dh, image::imageops::FilterType::Triangle);
-    let mut mask = Pixmap::new(dw, dh).unwrap();
-    fill_round(&mut mask, 0., 0., dw as f32, dh as f32, radius, Color::WHITE);
-    let pw = pix.width() as i32;
-    let ph = pix.height() as i32;
-    let dst = pix.data_mut();
-    for y in 0..dh as i32 {
-        for x in 0..dw as i32 {
-            let dx = rc.l + x;
-            let dy = rc.t + y;
-            if dx < 0 || dy < 0 || dx >= pw || dy >= ph {
-                continue;
-            }
-            let cover = mask.pixel(x as u32, y as u32).map(|p| p.alpha()).unwrap_or(0) as u32;
-            if cover == 0 {
-                continue;
-            }
-            let p = big.get_pixel(x as u32, y as u32).0;
-            let a = (cover * 90 / 255).min(255);
-            let di = ((dy * pw + dx) * 4) as usize;
-            let inv = 255 - a;
-            dst[di] = ((p[0] as u32 * a / 255 + dst[di] as u32 * inv / 255).min(255)) as u8;
-            dst[di + 1] = ((p[1] as u32 * a / 255 + dst[di + 1] as u32 * inv / 255).min(255)) as u8;
-            dst[di + 2] = ((p[2] as u32 * a / 255 + dst[di + 2] as u32 * inv / 255).min(255)) as u8;
-            dst[di + 3] = ((a + dst[di + 3] as u32 * inv / 255).min(255)) as u8;
-        }
+        text
     }
 }
 
@@ -565,17 +510,29 @@ fn punch_round(pix: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32) {
 /// Render the mini player into premultiplied RGBA.
 pub fn render(scene: &Scene) -> Option<Pixmap> {
     let mut pix = Pixmap::new(scene.w.max(1) as u32, scene.h.max(1) as u32)?;
-    let pad = if scene.island && !scene.large { 0. } else { (2. * scene.dpi).round().max(1.) };
+    let pad = if scene.island && !scene.expanded {
+        0.
+    } else {
+        (2. * scene.dpi).round().max(1.)
+    };
     let x = pad;
     let y = pad;
     let w = scene.w as f32 - pad * 2.;
     let h = scene.h as f32 - pad * 2.;
-    let radius = if scene.island && !scene.large { h * 0.5 } else { (30. * scene.dpi).min(h * 0.5) };
+    let radius = if scene.island && !scene.expanded {
+        (h * 0.5).min(32. * scene.dpi)
+    } else {
+        (22. * scene.dpi).min(h * 0.5)
+    };
     let (left, right) = accent_gradient(scene.accent, scene.look);
     fill_grad_h(&mut pix, x, y, w, h, radius, rgba(left, 1.), rgba(right, 1.));
     punch_round(&mut pix, x, y, w, h, radius);
     if let Some(art) = scene.art {
-        let art_radius = if scene.large { 20. * scene.dpi } else { (10. * scene.dpi).min(scene.art_rc.h() * 0.28) };
+        let art_radius = if scene.expanded {
+            20. * scene.dpi
+        } else {
+            (10. * scene.dpi).min(scene.art_rc.h() * 0.28)
+        };
         blit_art(&mut pix, scene.art_rc, art, art_radius);
     } else {
         fill_round(
@@ -587,6 +544,7 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
             10. * scene.dpi,
             rgba(scene.accent, 0.35),
         );
+        blit_icon(&mut pix, scene.art_rc, Glyph::Music, scene.muted, false, 0.82);
     }
 
     if !scene.logo.empty() {
@@ -602,39 +560,48 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
                 rgba(if scene.look == 2 { 0x222222 } else { 0xffffff }, 0.28),
             );
         }
-        if let Some((lw, lh, px)) = crate::logo::fit_rgba(scene.logo.w().max(1.) as u32, scene.logo.h().max(1.) as u32) {
-            blit_art(&mut pix, scene.logo, (lw, lh, &px), scene.logo.w() * 0.5);
+        // Keep only the latest scaled mark. Resizing, seeking and volume drags
+        // otherwise decode the same PNG on every mouse movement.
+        thread_local! {
+            static MARK: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
         }
-        if scene.logo_hover {
-            let tip = crate::i18n::tr("Switch theme");
-            let tip_w = (tip.chars().count() as f32 * 7.2 * scene.dpi + 16. * scene.dpi).min(scene.w as f32 - 16.);
-            let tip_h = 22. * scene.dpi;
-            let tip_l = (scene.logo.r as f32 + 8. * scene.dpi).min(scene.w as f32 - tip_w - 8.);
-            let tip_t = if scene.large {
-                scene.logo.t as f32 + 6. * scene.dpi
-            } else {
-                ((scene.h as f32 - tip_h) * 0.5).max(4.)
-            };
-            fill_round(&mut pix, tip_l, tip_t, tip_w, tip_h, 8. * scene.dpi, rgba(if scene.look == 2 { 0x222222 } else { 0x101010 }, 0.92));
-            draw_text(
-                &mut pix,
-                RectI {
-                    l: (tip_l + 8. * scene.dpi) as i32,
-                    t: tip_t as i32,
-                    r: (tip_l + tip_w - 6. * scene.dpi) as i32,
-                    b: (tip_t + tip_h) as i32,
-                },
-                tip,
-                12. * scene.dpi,
-                Weight::SEMIBOLD,
-                0xffffff,
-                false,
-            );
-        }
+        MARK.with_borrow_mut(|cached| {
+            let size = (scene.logo.w() as u32, scene.logo.h() as u32);
+            if cached.as_ref().map(|(w, h, _)| (*w, *h)) != Some(size) {
+                *cached = crate::logo::fit_rgba(size.0, size.1);
+            }
+            if let Some((lw, lh, px)) = cached {
+                blit_art(&mut pix, scene.logo, (*lw, *lh, px), scene.logo.w() * 0.5);
+            }
+        });
     }
-    let title_size = (if scene.large { 20. } else if scene.expanded { 16. } else { 14. }) * scene.dpi;
-    draw_text_aligned(&mut pix, scene.title_rc, scene.title, title_size, Weight::SEMIBOLD, scene.text, false, scene.large);
-    draw_text_aligned(&mut pix, scene.artist_rc, scene.artist, title_size - 2. * scene.dpi, Weight::NORMAL, scene.muted, false, scene.large);
+    let title_size = (if scene.expanded {
+        18.
+    } else if scene.w < (350. * scene.dpi) as i32 {
+        13.
+    } else {
+        14.
+    }) * scene.dpi;
+    draw_text_aligned(
+        &mut pix,
+        scene.title_rc,
+        scene.title,
+        title_size,
+        Weight::SEMIBOLD,
+        scene.text,
+        false,
+        scene.expanded,
+    );
+    draw_text_aligned(
+        &mut pix,
+        scene.artist_rc,
+        scene.artist,
+        title_size - 2. * scene.dpi,
+        Weight::NORMAL,
+        scene.muted,
+        false,
+        scene.expanded,
+    );
 
     if !scene.eq.empty() {
         // Fixed waveform from the compact target. It does not animate.
@@ -642,8 +609,8 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
             0.88, 0.53, 0.47, 0.35, 0.47, 0.59, 1.00, 0.47, 0.24, 0.47, 0.94, 0.88, 0.47, 0.29,
         ];
         let n = BARS.len() as f32;
-        let gap = 1.6 * scene.dpi;
-        let bw = ((scene.eq.w() - gap * (n - 1.)) / n).max(1.4);
+        let gap = scene.eq.w() / (2.2 * n);
+        let bw = (scene.eq.w() - gap * (n - 1.)) / n;
         for (i, level) in BARS.iter().enumerate() {
             let bh = (scene.eq.h() * level).max(3. * scene.dpi);
             let bx = scene.eq.l as f32 + i as f32 * (bw + gap);
@@ -654,23 +621,29 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
     }
 
     let hover = if scene.hover { 1. } else { 0. };
-    let press = |id: u8| if scene.pressed == Some(id) { 1. } else { 0. };
     if !scene.play.empty() {
-        glass_button(&mut pix, scene.play, scene.dark, scene.accent, hover, press(1), true);
-        let ink = if scene.look == 2 { 0xffffff } else { 0x121820 };
-        blit_icon(&mut pix, scene.play, if scene.playing { Glyph::Pause } else { Glyph::Play }, ink, true, 1.);
+        glass_button(&mut pix, scene.play, scene.dark, scene.accent, hover, 0., true);
+        let ink = 0x121820;
+        blit_icon(
+            &mut pix,
+            scene.play,
+            if scene.playing { Glyph::Pause } else { Glyph::Play },
+            ink,
+            true,
+            1.,
+        );
     }
     if !scene.prev.empty() {
-        glass_button(&mut pix, scene.prev, scene.dark, scene.accent, hover * 0.7, press(2), false);
+        glass_button(&mut pix, scene.prev, scene.dark, scene.accent, hover * 0.7, 0., false);
         blit_icon(&mut pix, scene.prev, Glyph::Prev, scene.text, true, 0.92);
     }
     if !scene.next.empty() {
-        glass_button(&mut pix, scene.next, scene.dark, scene.accent, hover * 0.7, press(3), false);
+        glass_button(&mut pix, scene.next, scene.dark, scene.accent, hover * 0.7, 0., false);
         blit_icon(&mut pix, scene.next, Glyph::Next, scene.text, true, 0.92);
     }
     if !scene.like.empty() {
-        if !scene.large {
-            glass_button(&mut pix, scene.like, scene.dark, scene.accent, hover * 0.6, press(4), false);
+        if !scene.expanded {
+            glass_button(&mut pix, scene.like, scene.dark, scene.accent, hover * 0.6, 0., false);
         }
         blit_icon(
             &mut pix,
@@ -682,74 +655,135 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
         );
     }
     if !scene.shuffle_rc.empty() {
-        glass_button(&mut pix, scene.shuffle_rc, scene.dark, scene.accent, hover * 0.6, press(6), false);
-        blit_icon(&mut pix, scene.shuffle_rc, Glyph::Shuffle, if scene.shuffle { scene.accent } else { scene.text }, true, 0.9);
+        glass_button(
+            &mut pix,
+            scene.shuffle_rc,
+            scene.dark,
+            scene.accent,
+            hover * 0.6,
+            0.,
+            false,
+        );
+        blit_icon(
+            &mut pix,
+            scene.shuffle_rc,
+            Glyph::Shuffle,
+            if scene.shuffle { scene.accent } else { scene.text },
+            false,
+            0.9,
+        );
     }
     if !scene.repeat_rc.empty() {
-        glass_button(&mut pix, scene.repeat_rc, scene.dark, scene.accent, hover * 0.6, press(7), false);
-        let glyph = if scene.repeat == 2 { Glyph::RepeatOne } else { Glyph::Repeat };
-        blit_icon(&mut pix, scene.repeat_rc, glyph, if scene.repeat == 0 { scene.text } else { scene.accent }, true, 0.9);
+        glass_button(
+            &mut pix,
+            scene.repeat_rc,
+            scene.dark,
+            scene.accent,
+            hover * 0.6,
+            0.,
+            false,
+        );
+        let glyph = if scene.repeat == 2 {
+            Glyph::RepeatOne
+        } else {
+            Glyph::Repeat
+        };
+        blit_icon(
+            &mut pix,
+            scene.repeat_rc,
+            glyph,
+            if scene.repeat == 0 { scene.text } else { scene.accent },
+            false,
+            0.9,
+        );
     }
     if !scene.volume_rc.empty() {
         blit_icon(
             &mut pix,
             scene.volume_rc,
-            if scene.muted_audio { Glyph::VolumeMute } else { Glyph::Volume },
+            if scene.muted_audio {
+                Glyph::VolumeMute
+            } else {
+                Glyph::Volume
+            },
             scene.text,
             false,
-            0.9,
+            1.18,
         );
     }
-    if scene.large && !scene.volume_bar.empty() {
-        let side = scene.volume_rc.h().max(16.) as i32;
-        let gap = (6. * scene.dpi) as i32;
-        let right = RectI {
-            l: scene.volume_bar.r + gap,
-            t: scene.volume_rc.t,
-            r: scene.volume_bar.r + gap + side,
-            b: scene.volume_rc.b,
-        };
-        blit_icon(&mut pix, right, Glyph::Volume, scene.muted, false, 0.85);
-    }
     if !scene.volume_bar.empty() {
-        bar(&mut pix, scene.volume_bar, scene.volume, scene.accent, scene.muted);
+        let level = scene.volume.clamp(0., 1.);
+        bar(&mut pix, scene.volume_bar, level, scene.text, scene.muted);
+        let percent = format!("{:.0}%", level * 100.);
+        let size = if scene.expanded { 12. } else { 10.5 };
+        draw_text_aligned(
+            &mut pix,
+            scene.percent,
+            &percent,
+            size * scene.dpi,
+            Weight::SEMIBOLD,
+            scene.text,
+            false,
+            true,
+        );
     }
     if !scene.seek.empty() {
-        let t = if scene.duration_ms == 0 { 0. } else { scene.position_ms as f32 / scene.duration_ms as f32 };
+        let t = if scene.duration_ms == 0 {
+            0.
+        } else {
+            scene.position_ms as f32 / scene.duration_ms as f32
+        };
         let seek_tone = if scene.look == 2 { scene.accent } else { 0xffffff };
         bar(&mut pix, scene.seek, t, seek_tone, scene.muted);
     }
     if !scene.elapsed.empty() {
-        draw_text(&mut pix, scene.elapsed, &clock(scene.position_ms, false), 11. * scene.dpi, Weight::NORMAL, scene.muted, false);
+        draw_text(
+            &mut pix,
+            scene.elapsed,
+            &clock(scene.position_ms, false),
+            11. * scene.dpi,
+            Weight::NORMAL,
+            scene.muted,
+            false,
+        );
     }
     if !scene.remain.empty() {
-        let label = if scene.large {
+        let label = if scene.expanded {
             clock(scene.duration_ms, false)
         } else {
             clock(scene.duration_ms.saturating_sub(scene.position_ms), true)
         };
-        draw_text(&mut pix, scene.remain, &label, 11. * scene.dpi, Weight::NORMAL, scene.muted, true);
+        draw_text(
+            &mut pix,
+            scene.remain,
+            &label,
+            11. * scene.dpi,
+            Weight::NORMAL,
+            scene.muted,
+            true,
+        );
     }
-    if scene.show_chrome {
-        if !scene.pin.empty() {
-            blit_icon(&mut pix, scene.pin, Glyph::Pin, scene.text, true, 0.86);
-        }
-        if !scene.back.empty() {
-            blit_icon(&mut pix, scene.back, Glyph::Back, scene.text, true, 0.85);
-        }
-        if !scene.theme.empty() {
-            blit_icon(
+    if !scene.pin.empty() {
+        let glyph = if scene.pinned { Glyph::PinOff } else { Glyph::Pin };
+        blit_icon(&mut pix, scene.pin, glyph, scene.text, false, 1.);
+    }
+    blit_icon(&mut pix, scene.back, Glyph::Back, scene.text, false, 1.1);
+    let size_glyph = if scene.expanded { Glyph::Collapse } else { Glyph::Expand };
+    blit_icon(&mut pix, scene.toggle, size_glyph, scene.text, false, 1.06);
+    blit_icon(&mut pix, scene.close, Glyph::Close, scene.text, false, 1.18);
+    if scene.hover && h > 85. * scene.dpi {
+        for (i, j) in [(0., 0.), (0., 4.), (4., 0.)] {
+            let s = 2.2 * scene.dpi;
+            fill_round(
                 &mut pix,
-                scene.theme,
-                if scene.dark { Glyph::Moon } else { Glyph::Sun },
-                scene.text,
-                true,
-                0.86,
+                x + w - (12. + i) * scene.dpi,
+                y + h - (12. + j) * scene.dpi,
+                s,
+                s,
+                s / 2.,
+                rgba(scene.text, 0.7),
             );
         }
-    }
-    if !scene.close.empty() && (scene.show_chrome || scene.expanded || !scene.island) {
-        blit_icon(&mut pix, scene.close, Glyph::Close, scene.text, false, 1.05);
     }
     if scene.welcome_cover > 0.01 {
         draw_welcome(&mut pix, scene, x, y, w, h, radius);
@@ -763,14 +797,16 @@ fn draw_welcome(pix: &mut Pixmap, scene: &Scene, x: f32, y: f32, w: f32, h: f32,
     let content = scene.welcome_content.clamp(0., 1.);
     let (left, right) = accent_gradient(scene.accent, scene.look);
     fill_grad_h(pix, x, y, w, h, radius, rgba(left, cover), rgba(right, cover));
-    let compact = h < 140. * scene.dpi;
-    let logo_side = ((if compact { 34. } else { 84. }) * scene.dpi * scene.welcome_scale).max(8.);
+    let compact = h < 150. * scene.dpi;
+    let logo_side = ((if compact { 26. } else { 84. }) * scene.dpi * scene.welcome_scale).max(8.);
     let text_size = (if compact { 13. } else { 16. }) * scene.dpi;
-    let gap = 8. * scene.dpi;
+    let gap = (if compact { 3. } else { 8. }) * scene.dpi;
     let block_h = logo_side + gap + text_size * 1.4;
     let logo_top = y + (h - block_h) * 0.5;
     let logo_left = x + (w - logo_side) * 0.5;
-    if let Some((lw, lh, mut px)) = crate::logo::fit_rgba(logo_side.round().max(1.) as u32, logo_side.round().max(1.) as u32) {
+    if let Some((lw, lh, mut px)) =
+        crate::logo::fit_rgba(logo_side.round().max(1.) as u32, logo_side.round().max(1.) as u32)
+    {
         for p in px.chunks_exact_mut(4) {
             p[3] = ((p[3] as f32) * content).round() as u8;
         }

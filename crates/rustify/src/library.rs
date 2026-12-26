@@ -1818,7 +1818,7 @@ impl Desk {
             self.extra.startup_sound = Some(!self.extra.startup_sound());
             self.save();
         }
-        note(ui, tr("The mini player opens compact on the left edge of the screen."));
+        note(ui, tr("Drag an edge to resize or use the arrows to switch sizes. Use the slider or mouse wheel to change volume."));
         if !searching { group(ui, tr("Lyrics")); }
         if let Some(b) = self.setting(ui, tr("Text size")) {
             let lyric_sizes = [tr("Small"), tr("Normal"), tr("Large")];
