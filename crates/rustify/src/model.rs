@@ -636,10 +636,15 @@ pub struct Extras {
     /// Startup chime. `None` means the default, which is on.
     #[serde(default)]
     pub startup_sound: Option<bool>,
+    #[serde(default)]
+    pub startup_tone: usize,
 }
 impl Extras {
     pub fn game_mode_auto(&self) -> bool {
         self.game_mode_auto.unwrap_or(true)
+    }
+    pub fn chime(&self) -> Option<usize> {
+        self.startup_sound().then_some(self.startup_tone)
     }
     pub fn startup_sound(&self) -> bool {
         self.startup_sound.unwrap_or(true)

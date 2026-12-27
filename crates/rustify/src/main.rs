@@ -110,6 +110,7 @@ struct Kuntify {
     /// Saved interface settings used before the account session is ready.
     stored_zoom: i8,
     stored_reduce: bool,
+    stored_chime: Option<usize>,
     stored_skin: Option<Skin>,
     mini: mini::MiniWindow,
     /// Last playback state, so the mini player can open when a song starts.
@@ -625,21 +626,16 @@ impl Kuntify {
         #[cfg(feature = "lab")]
         let visible = visible && std::env::var_os("KUNTIFY_HIDE_MAIN").is_none();
         let game = game_mode::active();
-        let playing = self.desk.as_ref().is_some_and(|d| d.audio.is_playing());
-        let sound_on = self
-            .desk
-            .as_ref()
-            .map(|d| d.extra.startup_sound())
-            .unwrap_or(true);
+        let tone = self.desk.as_ref().map_or(self.stored_chime, |d| d.extra.chime());
         if let Some(frame) = welcome::main_frame(visible, game, ctx.theme.reduce_motion || !appearance::current().animations) {
-            welcome::maybe_chime(sound_on, playing, game);
+            welcome::maybe_chime(tone);
             ctx.request_repaint();
             let look = appearance::current();
             welcome::paint_main(ctx, frame, look.effective_accent(), look.dark());
         } else if game {
-            welcome::maybe_chime(false, false, true);
+            welcome::maybe_chime(None);
         } else if float_mini::is_open() {
-            welcome::maybe_chime(sound_on, playing, game);
+            welcome::maybe_chime(tone);
         }
     }
 }
@@ -1022,6 +1018,7 @@ fn run_app() -> Result<(), String> {
         display: None,
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
+        stored_chime: stored.as_ref().map_or(Some(0), |e| e.chime()),
         stored_skin: Some(stored.as_ref().and_then(|e| e.skin).unwrap_or(Skin::Kuntify)),
         mini: mini::MiniWindow::default(),
         mini_was_playing: false,

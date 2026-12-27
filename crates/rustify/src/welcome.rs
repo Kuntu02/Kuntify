@@ -1,11 +1,11 @@
-//! Session welcome: a 4-second splash and the optional startup chime.
+//! Session welcome: a 5-second splash and the optional startup chime.
 
 use rust_glass::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 pub const TEXT: &str = "Kuntify-ға қош келдіңіз!";
-const DURATION_MS: u64 = 4000;
+const DURATION_MS: u64 = 5000;
 
 static MAIN_START: AtomicU64 = AtomicU64::new(0);
 static MINI_START: AtomicU64 = AtomicU64::new(0);
@@ -13,46 +13,70 @@ static MAIN_DONE: AtomicBool = AtomicBool::new(false);
 static MINI_DONE: AtomicBool = AtomicBool::new(false);
 static CHIME_DONE: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub logo: f32,
-    pub title: f32,
-    pub rise: f32,
-    pub phase: f32,
     pub scale: f32,
-    /// Opacity of the cover that hides the window underneath.
+    pub bob: f32,
     pub cover: f32,
+    t: f32,
+    reduce: bool,
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+}
+
+// Quintic interpolation has zero speed and acceleration at both ends.
+fn ease(t: f32, start: f32, end: f32) -> f32 {
+    let x = ((t - start) / (end - start)).clamp(0., 1.);
+    (x * x * x * (x * (6. * x - 15.) + 10.)).clamp(0., 1.)
+}
+
+impl Frame {
+    /// Opacity and vertical displacement in em at a position along the greeting.
+    pub fn letter(self, u: f32) -> (f32, f32) {
+        if self.reduce {
+            return (1., 0.);
+        }
+        let delay = 0.29 + 0.64 * u;
+        let rise = ease(self.t, delay, delay + 0.67);
+        let settle = ease(self.t, delay + 0.53, delay + 0.95);
+        let exit = ease(self.t, 4.02 + u * 0.20, 4.80 + u * 0.16);
+        let wave = 0.042 * (self.t * 3.25 - 4.6 * u).sin();
+        let shimmer = 0.075 * (-((self.t - 2.38 - u * 0.92) / 0.30).powi(2)).exp();
+        let lift = -0.62 * (1. - rise) + 0.062 * (rise - settle) + (wave + shimmer) * settle + exit * 0.34;
+        (ease(self.t, delay, delay + 0.55) * (1. - exit) * self.cover, lift)
+    }
 }
 
 pub(crate) fn curve(elapsed_ms: u64, reduce: bool) -> Option<Frame> {
     if elapsed_ms >= DURATION_MS {
         return None;
     }
+    if reduce {
+        return Some(Frame {
+            logo: 1.,
+            scale: 1.,
+            bob: 0.,
+            cover: 1.,
+            t: 0.,
+            reduce,
+        });
+    }
     let t = elapsed_ms as f32 / 1000.;
-    let ease = |x: f32| {
-        if reduce {
-            1.
-        } else {
-            1. - (1. - x.clamp(0., 1.)).powi(3)
-        }
-    };
-    let logo = ease(t / 0.55);
-    let title = ease((t - 0.09) / 0.56);
-    let cover = ease((DURATION_MS - elapsed_ms) as f32 / 350.);
+    let enter = ease(t, 0., 0.78);
+    let rest = ease(t, 0.57, 1.15);
+    let exit = ease(t, 4.04, 4.96);
+    let cover = 1. - ease(t, 4.28, 5.);
     Some(Frame {
-        logo: logo * cover,
-        title: title * cover,
-        rise: 1. - title,
-        phase: if reduce { 0. } else { t * 5. },
-        scale: 0.78 + 0.22 * logo,
+        logo: ease(t, 0., 0.58) * (1. - exit) * cover,
+        scale: 0.67 + 0.375 * enter - 0.045 * rest + 0.015 * (3.9 * t).sin() * rest - 0.09 * exit,
+        bob: (1. - enter) * 0.20 - 0.029 * (t * 2.82 - 0.5).sin() * enter - exit * 0.09,
         cover,
+        t,
+        reduce,
     })
 }
 
@@ -78,8 +102,13 @@ pub(crate) fn paint_main(ctx: &mut Context, frame: Frame, accent: u32, dark: boo
     ui.clip = screen;
     let (a, b, ink) = colors(accent, dark);
     ui.opacity = frame.cover;
-    ui.painter()
-        .gradient(screen, 0., Color::hex(a), Color::hex(b), vec2(1., 0.35));
+    ui.painter().gradient(
+        screen,
+        0.,
+        Color::hex(a),
+        Color::hex(b),
+        vec2(1., 0.35 + 0.32 * (frame.t * 1.12).sin()),
+    );
 
     // Shape with the bundled title families before laying out the whole block.
     // Keep glyph sizes stable during the animation, including fractional DPI.
@@ -99,24 +128,66 @@ pub(crate) fn paint_main(ctx: &mut Context, frame: Frame, accent: u32, dark: boo
     let side = (size * 2.55).min(screen.height() * 0.26);
     let gap = size * 0.56;
     let center = screen.center();
-    let mark = center - vec2(0., (gap + layout.size.y) * 0.5);
+    let mark = center - vec2(0., (gap + layout.size.y) * 0.5 - frame.bob * side);
+    let t = frame.t;
+    let k = side * frame.scale;
+    let tone = Color::hex(ink);
     ui.opacity = frame.logo;
+    let halo = Rect::from_center_size(mark, Vec2::splat(k * 1.06));
+    ui.painter().shadow(
+        halo,
+        Corner::Capsule,
+        side * 0.32,
+        Color::hex(0x1ed975).fade(if dark { 0.3 } else { 0.14 }),
+    );
+    ui.painter()
+        .stroke(halo, Corner::Capsule, (side * 0.007).max(1.), tone.fade(0.16));
+    let spin = t * 1.68 + (t * 2.1).sin() * 0.22;
     for dir in [-1., 1.] {
-        for i in 0..9 {
+        let a = spin + if dir < 0. { 0. } else { std::f32::consts::PI };
+        ui.painter().arc(
+            mark,
+            k * 0.59,
+            (side * 0.014).max(1.),
+            a,
+            1.32,
+            tone.fade(0.),
+            tone.fade(0.58),
+        );
+        for i in 0..14 {
             let n = i as f32;
-            let pulse = 0.5 + 0.5 * (frame.phase - n * 1.28).sin();
-            let height = side * (0.10 + 0.39 * pulse) * (1. - n * 0.075);
-            let offset = side * (0.72 + n * 0.087);
-            let bar = Rect::from_center_size(mark + vec2(dir * offset, 0.), vec2(side * 0.042, height));
+            let u = n / 13.;
+            let spread = if frame.reduce {
+                1.
+            } else {
+                ease(t, 0.13 + u * 0.42, 0.76 + u * 0.58)
+            };
+            let phase = t * 5.3 - n * 0.74;
+            let pulse = 0.5 + 0.32 * phase.sin() + 0.18 * (phase * 1.73 + t * 0.53).sin();
+            let height = side * (0.055 + 0.50 * pulse) * (1. - u * 0.82) * spread;
+            let offset = side * (0.71 + n * 0.083) * (0.72 + 0.28 * spread);
+            let bar = Rect::from_center_size(mark + vec2(dir * offset, 0.), vec2(side * 0.033, height));
             ui.painter()
-                .fill(bar, Corner::Capsule, Color::hex(ink).fade(0.62 - n * 0.055));
+                .fill(bar, Corner::Capsule, tone.fade((0.72 - 0.54 * u) * spread));
         }
     }
-    crate::logo::draw(&mut ui, Rect::from_center_size(mark, vec2(side, side) * frame.scale));
-    let label = center + vec2(0., (side + gap) * 0.5 + frame.rise * size * 0.52);
-    ui.opacity = frame.title;
+    crate::logo::draw(&mut ui, Rect::from_center_size(mark, Vec2::splat(k)));
+    // Keep one shaped line, including kerning and the Cyrillic fallback. Move
+    // rasterized glyph quads at fractional pixels without reflow or baseline snaps.
+    let label = center + vec2(0., (side + gap) * 0.5);
+    let origin = label - layout.size * 0.5;
+    ui.opacity = 1.;
+    let last = TEXT.chars().count().saturating_sub(1).max(1) as f32;
     ui.painter()
-        .text_centered(Rect::from_center_size(label, layout.size), &layout, Color::hex(ink), 1.);
+        .text_sung(origin, &layout, [tone.fade(0.), tone], 1., label, |at| {
+            let u = TEXT.get(..at).unwrap_or(TEXT).chars().count() as f32 / last;
+            let (alpha, lift) = frame.letter(u.min(1.));
+            rust_glass::paint::Sung {
+                lit: rust_glass::paint::Lit::Part(alpha),
+                lift,
+                ..Default::default()
+            }
+        });
 }
 
 fn tick(start: &AtomicU64, done: &AtomicBool, visible: bool, game: bool, reduce: bool) -> Option<Frame> {
@@ -166,19 +237,45 @@ pub fn mini_running() -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn four_seconds_with_a_stationary_reading_interval() {
-        assert_eq!(curve(0, false).unwrap().cover, 1.);
-        assert!(curve(220, false).unwrap().rise > 0.);
-        for ms in [660, 1500, 2800, 3650] {
+    fn five_second_motion_is_continuous_and_optional() {
+        let still = curve(0, true).unwrap();
+        assert_eq!(still.letter(0.4), (1., 0.));
+        for ms in 0..DURATION_MS {
+            assert_eq!(curve(ms, true), Some(still));
             let f = curve(ms, false).unwrap();
-            assert_eq!((f.title, f.rise, f.scale), (1., 0., 1.));
+            let prev = curve(ms.saturating_sub(1), false).unwrap();
+            assert!((f.logo - prev.logo).abs() < 0.005);
+            for u in [0., 0.4, 1.] {
+                let (alpha, y) = f.letter(u);
+                let (before, last_y) = prev.letter(u);
+                assert!((0.0..=1.0).contains(&alpha));
+                assert!((alpha - before).abs() < 0.006 && (y - last_y).abs() < 0.004);
+                if (1500..4000).contains(&ms) {
+                    assert_eq!(alpha, 1.);
+                    assert!(y.abs() < 0.13);
+                }
+            }
         }
-        assert!(curve(3900, false).unwrap().title < 1.);
-        for ms in [0, 500, 3999] {
-            let f = curve(ms, true).unwrap();
-            assert_eq!((f.title, f.rise, f.phase, f.scale), (1., 0., 0., 1.));
+        assert!(curve(800, false).unwrap().letter(0.).0 > curve(800, false).unwrap().letter(1.).0);
+        assert!(curve(4999, false).unwrap().cover < 0.001);
+        assert!(curve(5000, false).is_none() && curve(5000, true).is_none());
+    }
+
+    #[test]
+    fn bundled_tones_end_with_the_animation() {
+        for wav in TONES {
+            assert_eq!(&wav[..4], b"RIFF");
+            assert_eq!(&wav[8..12], b"WAVE");
+            assert_eq!(&wav[36..40], b"data");
+            assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1);
+            assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
+            let rate = u32::from_le_bytes(wav[28..32].try_into().unwrap());
+            let data = u32::from_le_bytes(wav[40..44].try_into().unwrap());
+            assert_eq!(1000 * data as u64, DURATION_MS * rate as u64);
+            assert_eq!(data as usize + 44, wav.len());
+            assert!(wav.ends_with(&[0; 4]));
+            assert_eq!(half_volume(wav).len(), wav.len());
         }
-        assert!(curve(4000, false).is_none() && curve(4000, true).is_none());
     }
 
     #[test]
@@ -188,12 +285,24 @@ mod tests {
         struct Sample(bool, u64);
         impl App for Sample {
             fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+                let screen = ctx.screen;
+                let back = ctx.layer(Id::new("intro-backdrop"), Order::Background);
+                ctx.painter(back, screen).fill(screen, 0., Color::hex(0x101420));
                 paint_main(ctx, curve(self.1, false).unwrap(), 0x8b5cf6, self.0);
             }
         }
         let mut host = Headless::new(1100, 660, 1.).unwrap();
         crate::setup_fonts(&mut host.ctx);
-        for (dark, time) in [(true, 180), (true, 1200), (false, 1200)] {
+        if let Some(output) = std::env::var_os("KUNTIFY_RENDER_INTRO") {
+            use std::io::Write;
+            let mut stream = std::io::BufWriter::new(std::fs::File::create_new(output).unwrap());
+            for i in 0..300 {
+                host.step(&mut Sample(true, (i * 1000 + 30) / 60), 1. / 60., &[]);
+                stream.write_all(&host.pixels()).unwrap();
+            }
+            stream.flush().unwrap();
+        }
+        for (dark, time) in [(true, 600), (true, 1200), (true, 2500), (false, 2700), (true, 4500)] {
             host.step(&mut Sample(dark, time), 0.016, &[]);
             let img = image::RgbaImage::from_raw(1100, 660, host.pixels()).unwrap();
             if let Some(dir) = std::env::var_os("KUNTIFY_PREVIEW_DIR") {
@@ -204,21 +313,26 @@ mod tests {
     }
 }
 
-/// Play the bundled chime once, with the first welcome of the session.
-pub fn maybe_chime(enabled: bool, music_playing: bool, game: bool) {
+#[cfg(any(windows, test))]
+static TONES: [&[u8]; 3] = [
+    include_bytes!("../../../assets/startup-chime.wav"),
+    include_bytes!("../../../assets/startup-piano.wav"),
+    include_bytes!("../../../assets/startup-drive.wav"),
+];
+
+/// The first welcome owns the chime, even if it was muted.
+pub fn maybe_chime(choice: Option<usize>) {
     if CHIME_DONE.swap(true, Ordering::Relaxed) {
         return;
     }
-    let _ = music_playing;
-    if !enabled || game {
-        return;
+    if let Some(index) = choice {
+        play_chime(index);
     }
-    play_chime();
 }
 
 #[cfg(windows)]
-fn play_chime() {
-    const WAV: &[u8] = include_bytes!("../../../assets/startup-chime.wav");
+fn play_chime(index: usize) {
+    let wav = TONES.get(index).copied().unwrap_or(TONES[0]);
     const SND_ASYNC: u32 = 0x0001;
     const SND_NODEFAULT: u32 = 0x0002;
     const SND_MEMORY: u32 = 0x0004;
@@ -228,7 +342,7 @@ fn play_chime() {
     }
     // PlaySound has no volume of its own. Scale the bundled PCM to about half.
     static PLAY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let bytes = PLAY.get_or_init(|| half_volume(WAV));
+    let bytes = PLAY.get_or_init(|| half_volume(wav));
     unsafe {
         let _ = PlaySoundW(bytes.as_ptr() as *const u16, 0, SND_ASYNC | SND_NODEFAULT | SND_MEMORY);
     }
@@ -272,4 +386,4 @@ fn half_volume(wav: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(not(windows))]
-fn play_chime() {}
+fn play_chime(_: usize) {}

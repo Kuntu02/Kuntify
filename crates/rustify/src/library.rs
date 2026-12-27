@@ -1819,6 +1819,18 @@ impl Desk {
             self.extra.startup_sound = Some(!self.extra.startup_sound());
             self.save();
         }
+        if let Some(b) = self.setting_with(ui, tr("Startup melody"), (ui.available_width() - 125.).clamp(190., 345.)) {
+            let mut tone = self.extra.startup_tone;
+            let names = if b.width() < 290. {
+                ["Aurora", "Light", "Drive"]
+            } else {
+                ["Aurora", "First Light", "Night Drive"]
+            };
+            if ui.in_rect("startup-tone", b, |ui| ui.add(Segmented::new(&mut tone, &names).width(b.width()))).changed() {
+                self.extra.startup_tone = tone;
+                self.save();
+            }
+        }
         note(ui, tr("Drag an edge to resize or use the arrows to switch sizes. Use the slider or mouse wheel to change volume."));
         if !searching { group(ui, tr("Lyrics")); }
         if let Some(b) = self.setting(ui, tr("Text size")) {

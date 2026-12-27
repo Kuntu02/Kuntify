@@ -30,6 +30,7 @@ fn login_screens() {
         display: None,
         stored_zoom: 0,
         stored_reduce: false,
+        stored_chime: None,
         stored_skin: Some(Skin::Glass),
         mini: mini::MiniWindow::default(),
         mini_was_playing: false,

@@ -1,3 +1,11 @@
+# Kuntify 0.2.0-alpha.12.5
+
+## What’s new
+
+- **Five-second welcome** The logo floats while a wave passes through the greeting. Reduce motion keeps the text still.
+- **Startup melody** Choose Aurora, First Light or Night Drive in Settings. You can also turn off the sound.
+- **Independent windows** Close either window with × and the other stays where you left it.
+
 # Kuntify 0.2.0-alpha.12
 
 ## What’s new

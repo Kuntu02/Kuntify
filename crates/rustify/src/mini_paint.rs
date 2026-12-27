@@ -528,6 +528,11 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
     } else {
         (22. * scene.dpi).min(h * 0.5)
     };
+    if let Some(frame) = scene.welcome.filter(|f| f.cover >= 1.) {
+        draw_welcome(&mut pix, scene, x, y, w, h, radius, frame);
+        punch_round(&mut pix, x, y, w, h, radius);
+        return Some(pix);
+    }
     let (left, right) = accent_gradient(scene.accent, scene.look);
     fill_grad_h(&mut pix, x, y, w, h, radius, rgba(left, 1.), rgba(right, 1.));
     punch_round(&mut pix, x, y, w, h, radius);
@@ -838,49 +843,50 @@ fn draw_welcome(
     } else {
         (x + w * 0.5, center_y - line - gap * 0.5)
     };
-    let side = (slot * frame.scale).round().max(1.) as u32;
-    if let Some((lw, lh, mut px)) = crate::logo::fit_rgba(side, side) {
-        for p in px.chunks_exact_mut(4) {
-            p[3] = (p[3] as f32 * frame.logo).round() as u8;
-        }
-        let l = (cx - side as f32 * 0.5).round() as i32;
-        let t = (cy - side as f32 * 0.5).round() as i32;
-        blit_art(
-            pix,
-            RectI {
-                l,
-                t,
-                r: l + side as i32,
-                b: t + side as i32,
-            },
-            (lw, lh, &px),
-            side as f32 * 0.5,
+    // Decode once and sample at fractional coordinates while the mark floats.
+    static MARK: OnceLock<Option<Pixmap>> = OnceLock::new();
+    if let Some(src) = MARK.get_or_init(|| Pixmap::decode_png(crate::logo::PNG).ok()) {
+        let side = slot * frame.scale;
+        let scale = side / src.width() as f32;
+        let transform = Transform::from_row(
+            scale,
+            0.,
+            0.,
+            scale,
+            cx - side * 0.5,
+            cy + slot * frame.bob - side * 0.5,
         );
+        let paint = tiny_skia::PixmapPaint {
+            opacity: frame.logo,
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        };
+        pix.draw_pixmap(0, 0, src.as_ref(), &paint, transform, None);
     }
-    let rise = size * frame.rise * 0.43;
-    let mut label = |text: &str, start: f32, y: f32| {
-        let t = (y + rise).round() as i32;
+    let mut label = |text: &str, start: f32, y: f32, u: f32| {
+        let (opacity, lift) = frame.letter(u);
+        let t = y.round() as i32;
         let rc = RectI {
             l: start.round() as i32,
             r: (x + w - inset).round() as i32,
             t,
             b: t + line.ceil() as i32,
         };
-        draw_welcome_text(pix, rc, text, size, ink, frame.title);
+        draw_welcome_text(pix, rc, text, size, ink, opacity, -lift * size);
     };
     if compact {
-        label(crate::welcome::TEXT, cx + slot * 0.5 + gap, center_y - line * 0.5);
+        label(crate::welcome::TEXT, cx + slot * 0.5 + gap, center_y - line * 0.5, 0.45);
     } else {
         let (a, b) = crate::welcome::TEXT
             .split_once(' ')
             .unwrap_or((crate::welcome::TEXT, ""));
         let top = cy + slot * 0.5 + gap;
-        label(a, x + inset, top);
-        label(b, x + inset, top + line);
+        label(a, x + inset, top, 0.12);
+        label(b, x + inset, top + line, 0.72);
     }
 }
 
-fn draw_welcome_text(pix: &mut Pixmap, rc: RectI, text: &str, mut size: f32, color: u32, alpha: f32) {
+fn draw_welcome_text(pix: &mut Pixmap, rc: RectI, text: &str, mut size: f32, color: u32, alpha: f32, offset: f32) {
     if rc.empty() || text.is_empty() || alpha <= 0.01 {
         return;
     }
@@ -921,38 +927,37 @@ fn draw_welcome_text(pix: &mut Pixmap, rc: RectI, text: &str, mut size: f32, col
         (color & 255) as u8,
         (alpha.clamp(0., 1.) * 255.).round() as u8,
     );
-    let mut pixels = Vec::new();
-    {
-        let Fonts { system, cache } = &mut *fonts;
-        buffer.draw(system, cache, fg, |x, y, w, h, c| {
-            pixels.push((x, y, w, h, c));
-        });
-    }
-    drop(fonts);
-    let dw = pix.width() as i32;
-    let dh = pix.height() as i32;
-    let dst = pix.data_mut();
-    for (x, y, w, h, c) in pixels {
-        let a = c.a() as u32;
-        if a == 0 {
-            continue;
-        }
-        for yy in 0..h as i32 {
-            for xx in 0..w as i32 {
-                let dx = rc.l + (x + xx as i32) + shift.round() as i32;
-                let dy = rc.t + y + yy as i32 + ((rc.h() - size * 1.25) * 0.5).round() as i32;
-                if dx < rc.l || dx >= rc.r || dy < 0 || dy >= dh || dx < 0 || dx >= dw {
-                    continue;
+    let Some(mut text_layer) = Pixmap::new(rc.w() as u32, rc.h() as u32 + 4) else {
+        return;
+    };
+    let width = text_layer.width() as i32;
+    let height = text_layer.height() as i32;
+    let origin = shift.round() as i32;
+    let baseline = 2 + ((rc.h() - size * 1.25) * 0.5).round() as i32;
+    let Fonts { system, cache } = &mut *fonts;
+    buffer.draw(system, cache, fg, |x, y, w, h, c| {
+        for dy in (baseline + y)..(baseline + y + h as i32) {
+            for dx in (origin + x)..(origin + x + w as i32) {
+                if dx >= 0 && dx < width && dy >= 0 && dy < height && c.a() != 0 {
+                    text_layer.pixels_mut()[(dy * width + dx) as usize] =
+                        tiny_skia::ColorU8::from_rgba(c.r(), c.g(), c.b(), c.a()).premultiply();
                 }
-                let di = ((dy * dw + dx) * 4) as usize;
-                let inv = 255 - a;
-                dst[di] = ((c.r() as u32 * a / 255 + dst[di] as u32 * inv / 255).min(255)) as u8;
-                dst[di + 1] = ((c.g() as u32 * a / 255 + dst[di + 1] as u32 * inv / 255).min(255)) as u8;
-                dst[di + 2] = ((c.b() as u32 * a / 255 + dst[di + 2] as u32 * inv / 255).min(255)) as u8;
-                dst[di + 3] = ((a + dst[di + 3] as u32 * inv / 255).min(255)) as u8;
             }
         }
-    }
+    });
+    drop(fonts);
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..Default::default()
+    };
+    pix.draw_pixmap(
+        rc.l,
+        rc.t - 2,
+        text_layer.as_ref(),
+        &paint,
+        Transform::from_translate(0., offset),
+        None,
+    );
 }
 
 /// Premultiplied BGRA bytes for a layered window.

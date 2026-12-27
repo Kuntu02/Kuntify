@@ -299,6 +299,7 @@
  "Good evening": "Оройн мэнд",
  "Good night": "Сайхан амраарай",
  "Open the mini player when playback starts": "Тоглуулж эхлэхэд мини тоглуулагчийг нээх",
+ "Startup melody": "Эхлэх ая",
  "Startup sound": "Эхлэх дуу",
  "Drag an edge to resize or use the arrows to switch sizes. Use the slider or mouse wheel to change volume.": "Ирмэгээс чирэх эсвэл хоёр сумыг дарж хэмжээг өөрчилнө. Гулсуур эсвэл хулганы дугуйгаар дууны түвшнийг тохируулна.",
  "Lyrics are detected automatically from .lrc, .txt, or OpenLyrics .xml files beside the audio file.": "Дууны үгийг аудио файлын хажууд байгаа .lrc, .txt эсвэл OpenLyrics .xml файлаас автоматаар олдог.",
