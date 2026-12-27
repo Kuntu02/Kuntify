@@ -177,7 +177,16 @@ pub fn active() -> CustomTheme {
 /// The listener's `own` colors over those of the version.
 fn resolve(own: CustomTheme) -> CustomTheme {
     let base = match SKIN.get() {
-        Skin::Spotify => CustomTheme::spotify(),
+        Skin::Spotify => {
+            let look = crate::appearance::current();
+            if look.mesh() && look.dark() {
+                let mut theme = CustomTheme::spotify();
+                theme.accent = Some(look.accent_color());
+                theme
+            } else {
+                look.theme()
+            }
+        },
         Skin::Kuntify => crate::appearance::current().theme(),
         Skin::Glass => CustomTheme::default(),
     };
@@ -1571,6 +1580,10 @@ mod tests {
 
     #[test]
     fn missing_file_is_lazy_until_opened() {
+        // A disabled CSS file leaves the current desktop palette in place.
+        set_active(CustomTheme::default());
+        let base = crate::appearance::current().theme();
+        assert_eq!(active(), base);
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1591,7 +1604,8 @@ mod tests {
         watcher.set_enabled(true);
         watcher.poll();
         assert!(!path.exists());
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(OWN.get(), CustomTheme::default());
+        assert_eq!(active(), base);
         ensure_template(&path);
         assert!(path.exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1599,6 +1613,10 @@ mod tests {
 
     #[test]
     fn hot_reloads_on_file_change() {
+        // A disabled CSS file leaves the current desktop palette in place.
+        set_active(CustomTheme::default());
+        let base = crate::appearance::current().theme();
+        assert_eq!(active(), base);
         let _active = ACTIVE_THEME_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1615,7 +1633,8 @@ mod tests {
 
         let mut watcher = CssWatcher::new(path.clone());
         assert!(!watcher.poll());
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(OWN.get(), CustomTheme::default());
+        assert_eq!(active(), base);
         watcher.set_enabled(true);
         watcher.poll();
         assert_eq!(active().bg_top, Some(Color::hex(0x101010)));
@@ -1639,7 +1658,8 @@ mod tests {
         assert_eq!(active().button_opacity, Some(0.6));
 
         watcher.set_enabled(false);
-        assert_eq!(active(), CustomTheme::default());
+        assert_eq!(OWN.get(), CustomTheme::default());
+        assert_eq!(active(), base);
 
         drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1648,6 +1668,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_locked_file_keeps_the_last_style_until_it_can_be_read() {
+        // A disabled CSS file leaves the current desktop palette in place.
+        set_active(CustomTheme::default());
+        let base = crate::appearance::current().theme();
+        assert_eq!(active(), base);
         use std::{io::Write, os::windows::fs::OpenOptionsExt};
         let _active = ACTIVE_THEME_LOCK
             .lock()
@@ -1682,7 +1706,8 @@ mod tests {
         let locked = std::fs::OpenOptions::new().write(true).share_mode(0).open(&path).unwrap();
         watcher.set_enabled(true);
         watcher.poll();
-        assert_eq!(active().bg_top, None);
+        assert_eq!(OWN.get().bg_top, None);
+        assert_eq!(active().bg_top, base.bg_top);
         drop(locked);
         watcher.poll();
         assert_eq!(active().bg_top, Some(Color::hex(0x203040)));

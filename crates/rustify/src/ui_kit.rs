@@ -776,10 +776,8 @@ pub fn glass_orb(ui: &mut Ui, a: Rect, hover: f32, down: f32, play: bool) {
     let dark = crate::appearance::current().dark();
     let mut face = if play {
         acc
-    } else if dark {
-        Color::hex(0x243044)
     } else {
-        Color::hex(0xe7e2dc)
+        css::active().button_bg.unwrap_or_else(crate::spotify::card_color)
     };
     if down > 0.2 {
         face = face.lerp(Color::BLACK, 0.12);
@@ -791,17 +789,17 @@ pub fn glass_orb(ui: &mut Ui, a: Rect, hover: f32, down: f32, play: bool) {
     p.fill(a, Corner::Capsule, face);
 }
 
-/// Raised card with a glossy top edge, accent shadow, hover lift and press.
+/// A solid card with a subtle edge and hover response.
 pub fn raised_card(ui: &mut Ui, b: Rect, corner: f32, hover: f32, down: f32) -> Rect {
     if !css::kuntify() {
         return b;
     }
     let look = crate::appearance::current();
-    let fill = look.panel_fill();
+    let lift = (hover * 0.06 - down * 0.035).clamp(0., 0.06);
+    let fill = crate::spotify::card_color().lerp(text_color(), lift);
     let mut p = ui.painter();
-    p.shadow(b.translate(vec2(0., 2.)), corner, 6., Color::black(if look.dark() { 0.22 } else { 0.08 }));
-    p.fill(b, corner, fill);
-    let _ = (hover, down);
+    p.fill(b, corner.min(look.corner), fill);
+    p.stroke(b, corner.min(look.corner), 1., text_color().fade(0.06 + lift));
     b
 }
 
@@ -909,7 +907,7 @@ pub fn play_in(ui: &mut Ui, key: impl Hash, a: Rect, on: bool, loading: bool, pl
         .unwrap_or_else(ink_color)
         .fade(op);
     let (top, bottom, fg) = if css::kuntify() {
-        (accent_color(), accent_color(), Color::WHITE)
+        (accent_color(), accent_color(), crate::appearance::on_color(accent_color()))
     } else if plain && css::spotify() {
         (text_color(), text_color(), ink_color())
     } else {

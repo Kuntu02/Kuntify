@@ -302,6 +302,11 @@ impl Desk {
         let look = crate::appearance::current();
         let s = ctx.screen;
         let dark = look.dark();
+        if !look.mesh() {
+            let (top, bottom) = look.bg_pair();
+            ctx.background().gradient(s, 0., top, bottom, vec2(0.28, 1.));
+            return;
+        }
         let (c1, c2, c3) = look.mesh_colors();
         let ease = rust_glass::animation::Tuning::new(0.55, 1.0);
         let mut ch = |n: u8, v: f32| ctx.animate(Id::new(("kuntify-mesh", n)), v, ease);
@@ -360,7 +365,7 @@ impl Desk {
         css::apply_to_context(ctx, crate::appearance::current().accent_color());
         crate::appearance::set(self.extra.appearance);
         crate::appearance::current().apply_theme(ctx);
-        self.extra.glass.apply(ctx)
+        if !css::spotify() { self.extra.glass.apply(ctx) }
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
@@ -372,7 +377,8 @@ impl Desk {
                 self.kuntify_wash(ctx);
             } else {
                 let all = ctx.screen;
-                let (top, bottom) = crate::appearance::current().bg_pair();
+                let look = crate::appearance::current();
+                let (top, bottom) = if look.mesh() && look.dark() { (Color::BLACK, Color::BLACK) } else { look.bg_pair() };
                 ctx.background().gradient(all, 0., top, bottom, vec2(0.15, 1.));
             }
             self.spotify_layout(ctx)

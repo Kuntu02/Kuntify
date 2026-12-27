@@ -319,10 +319,9 @@ pub enum Skin {
     Spotify,
 }
 impl Skin {
-    pub const ALL: [(Self, &'static str); 3] = [
+    pub const ALL: [(Self, &'static str); 2] = [
         (Self::Kuntify, "Kuntify"),
-        (Self::Spotify, "Spotify"),
-        (Self::Glass, "Liquid Glass"),
+        (Self::Spotify, "Classic"),
     ];
     pub fn flat(self) -> bool {
         !matches!(self, Self::Glass)

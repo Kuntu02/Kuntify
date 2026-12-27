@@ -1001,7 +1001,7 @@ fn run_app() -> Result<(), String> {
         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
     css::set_colors(stored.as_ref().map_or_else(Default::default, |e| e.colors));
     appearance::set(stored.as_ref().map_or_else(appearance::Appearance::default, |e| e.appearance));
-    css::set_skin(stored.as_ref().and_then(|e| e.skin).unwrap_or(Skin::Kuntify));
+    css::set_skin(stored.as_ref().and_then(|e| e.skin).filter(|s| s.flat()).unwrap_or(Skin::Kuntify));
     let app = Kuntify {
         #[cfg(windows)]
         start_minimized: startup == autostart::Mode::Minimized,
@@ -1019,7 +1019,7 @@ fn run_app() -> Result<(), String> {
         stored_zoom: stored.as_ref().map_or(0, |e| e.zoom),
         stored_reduce: stored.as_ref().is_some_and(|e| e.reduce),
         stored_chime: stored.as_ref().map_or(Some(0), |e| e.chime()),
-        stored_skin: Some(stored.as_ref().and_then(|e| e.skin).unwrap_or(Skin::Kuntify)),
+        stored_skin: Some(stored.as_ref().and_then(|e| e.skin).filter(|s| s.flat()).unwrap_or(Skin::Kuntify)),
         mini: mini::MiniWindow::default(),
         mini_was_playing: false,
         waiting_for_mini: false,

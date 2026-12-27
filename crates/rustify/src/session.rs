@@ -276,7 +276,7 @@ impl Desk {
         css::set_colors(extra.colors);
         rustify_core::spclient::set_audio_quality(extra.audio_quality);
         let cached_access = extra.dj_access;
-        if extra.skin.is_none() {
+        if extra.skin.is_none() || extra.skin == Some(Skin::Glass) {
             extra.skin = Some(Skin::Kuntify);
         }
         crate::appearance::set(extra.appearance);

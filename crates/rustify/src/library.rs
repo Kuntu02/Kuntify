@@ -9,20 +9,6 @@ thread_local! {
     static SETTINGS_FOUND: Cell<usize> = const { Cell::new(0) };
 }
 
-fn look_switch(ui: &mut Ui, key: &str, b: Rect, on: &mut bool) -> bool {
-    let (r, _) = hit(ui, key, b, "");
-    let track = if *on { accent_color() } else { muted_color().fade(0.45) };
-    ui.painter().fill(b, Corner::Capsule, track);
-    let knob = if *on { b.right() - 12. } else { b.left() + 12. };
-    ui.painter().fill(Rect::from_center_size(vec2(knob, b.center().y), vec2(18., 18.)), Corner::Capsule, Color::WHITE);
-    if r.clicked() {
-        *on = !*on;
-        true
-    } else {
-        false
-    }
-}
-
 fn settings_hit_any(query: &str, labels: &[&str]) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -1339,6 +1325,8 @@ impl Desk {
             }
         };
         ui.space(4.);
+        if !searching { group(ui, tr("Appearance")); }
+        self.appearance_settings(ui, &q);
         if let Some(b) = self.setting(ui, tr("Language")) {
             let current = self.extra.language.unwrap_or_else(i18n::current);
             let mut selected = current.index();
@@ -1677,21 +1665,6 @@ impl Desk {
                 );
             }
         }
-        if !searching && !css::kuntify() { group(ui, tr("Appearance")); }
-        // Kuntify has its own Appearance page. The older skin cards stay off that screen.
-        if !css::kuntify() && (!searching || settings_hit_any(&q, &["Appearance", "skin", "Spotify", "Liquid Glass", "interface"])) {
-            if searching {
-                settings_mark();
-            }
-            let a = row(ui, skin::cards_height(ui.available_width()));
-            if let Some(skin) = skin::cards(ui, a, self.extra.skin.or(Some(Skin::Kuntify))) {
-                self.set_skin(ui.ctx, skin)
-            }
-        }
-        self.appearance_settings(ui, &q);
-        if !css::spotify() {
-            self.glass_settings(ui)
-        }
         self.color_settings(ui, &q);
         if !searching || settings_hit_any(&q, &["Zoom level", "zoom", "scale"]) {
             if searching {
@@ -1810,6 +1783,18 @@ impl Desk {
             },
         );
         if !searching { group(ui, tr("Mini player")); }
+        if let Some(b) = self.setting(ui, tr("Mini player style")) {
+            let options: Vec<String> = (5..=12).map(|i| if i == 6 {
+                tr("Island").to_owned()
+            } else { format!("{} {i}", tr("Style")) }).collect();
+            let names: Vec<&str> = options.iter().map(String::as_str).collect();
+            let mut idx = (self.extra.mini_style.clamp(5, 12) - 5) as usize;
+            if ui.in_rect("mini-style", b, |ui| ComboBox::new(&mut idx, &names).width(b.width()).show(ui)) {
+                self.extra.mini_style = 5 + idx as u8;
+                self.save();
+                ui.ctx.request_repaint();
+            }
+        }
         if self.setting_switch(ui, tr("Open the mini player when playback starts"), self.extra.mini_auto) {
             self.extra.mini_auto ^= true;
             if self.extra.mini_auto { crate::float_mini::allow_auto_open(); }
@@ -1819,14 +1804,13 @@ impl Desk {
             self.extra.startup_sound = Some(!self.extra.startup_sound());
             self.save();
         }
-        if let Some(b) = self.setting_with(ui, tr("Startup melody"), (ui.available_width() - 125.).clamp(190., 345.)) {
+        if let Some(b) = self.setting(ui, tr("Startup melody")) {
+            let names = &crate::welcome::MELODIES;
             let mut tone = self.extra.startup_tone;
-            let names = if b.width() < 290. {
-                ["Aurora", "Light", "Drive"]
-            } else {
-                ["Aurora", "First Light", "Night Drive"]
-            };
-            if ui.in_rect("startup-tone", b, |ui| ui.add(Segmented::new(&mut tone, &names).width(b.width()))).changed() {
+            if tone >= names.len() { tone = 0; }
+            if ui.in_rect("startup-tone", b, |ui| {
+                ComboBox::new(&mut tone, names).width(b.width()).show(ui)
+            }) {
                 self.extra.startup_tone = tone;
                 self.save();
             }
@@ -2183,75 +2167,16 @@ impl Desk {
         }
         Some(setting_row(ui, label, size))
     }
-    /// The glass. The window itself shows what a change does.
-    fn glass_settings(&mut self, ui: &mut Ui) {
-        let before = self.extra.glass;
-        let mut done = false;
-        if let Some(b) = self.setting(ui, tr("Glass")) {
-            let w = (b.width() - 8.) / 3.;
-            for (n, (label, preset)) in glass::GlassStyle::PRESETS.into_iter().enumerate() {
-                // How round the corners are is a matter of its own.
-                let preset = glass::GlassStyle { round: before.round, ..preset };
-                if chip(ui, label, sub(b, n as f32 * (w + 4.), 1., w, 32.), tr(label), 12.5, before == preset) {
-                    self.extra.glass = preset;
-                    done = true
-                }
-            }
-        }
-        // Whoever looks for the glass finds all of it.
-        let query = self.v.settings_query.trim().to_string();
-        let all = !query.is_empty() && settings_hit(&query, tr("Glass"));
-        for (label, field, usual) in glass::GlassStyle::SLIDERS {
-            let row = if all { Some(setting_row(ui, tr(label), control_width(ui))) } else { self.setting(ui, tr(label)) };
-            let Some(b) = row else { continue };
-            let set = *field(&mut self.extra.glass);
-            let mut value = set.map_or_else(|| usual(&ui.ctx.theme).round(), f32::from);
-            let r = ui.in_rect(label, sub(b, 0., 1., b.width() - 74., 32.), |ui| {
-                ui.add(Slider::new(&mut value, 0.0..=100.0).step(1.).scale(0.59).width(ui.available_width()).tint(accent_color()).track_color(Color::white(0.18)))
-            });
-            ui.ctx.access_label(r.id, tr(label));
-            right(ui, sub(b, b.width() - 70., 0., 40., 34.), &format!("{value:.0}%"), 13., Weight::Medium, MUTED);
-            if r.changed() {
-                *field(&mut self.extra.glass) = Some(value as u8)
-            }
-            // A drag is written down when it ends.
-            done |= r.released || r.changed() && !r.held;
-            if set.is_some() && icon(ui, (label, "reset"), sub(b, b.width() - 28., 3., 28., 28.), Icon::Undo, tr("Reset"), false) {
-                *field(&mut self.extra.glass) = None;
-                done = true
-            }
-        }
-        if before != self.extra.glass {
-            self.look = Look::of(Skin::Glass, &self.extra.glass);
-            ui.ctx.request_repaint()
-        }
-        if done {
-            self.save()
-        }
-    }
     fn appearance_settings(&mut self, ui: &mut Ui, query: &str) {
         let searching = !query.trim().is_empty();
-        if css::kuntify() {
-            let labels = ["Appearance", "Theme", "Dark", "Light", "Accent color", "Take color from album art", "Animations", "Corner roundness"];
-            if searching && !settings_hit_any(query, &labels) {
-                return;
-            }
-            if searching {
-                settings_mark();
-            }
-            self.kuntify_appearance(ui);
-            return;
-        }
-        let labels = ["Accent color", "Background", "Corner roundness", "Font size", "Layout density"];
-        let group = searching
-            && (settings_hit_any(query, &labels)
-                || settings_hit_any(query, &["Appearance", "accent", "gradient", "density", "font", "corner"]));
-        if searching && !group {
-            return;
-        }
-        if searching {
-            settings_mark();
-        }
+        let labels = ["Appearance", "Interface layout", "Kuntify", "Classic", "Theme", "Dark", "Light",
+            "Background", "Custom color", "Gradient", "Gradient top", "Gradient bottom", "Background color",
+            "System", "Accent color", "Take color from album art", "Animations", "Corner roundness",
+            "Font size", "Layout density", "Reset appearance"];
+        let group = searching && (settings_hit_any(query,&labels) ||
+            crate::appearance::PALETTES.iter().any(|p| p.name.to_lowercase().contains(query)));
+        if searching && !group { return; }
+        if group { settings_mark(); }
         let saved_query = self.v.settings_query.clone();
         if group {
             self.v.settings_query.clear();
@@ -2259,13 +2184,34 @@ impl Desk {
         if !searching {
             ui.space(6.);
         }
-        let mut changed = false;
-        let mut look = self.extra.appearance;
+        let mut layout = usize::from(self.extra.skin == Some(Skin::Spotify));
+        if let Some(b) = self.setting(ui,tr("Interface layout")) {
+            let labels = ["Kuntify", tr("Classic")];
+            if ui.in_rect("desktop-style",b,|ui| {
+                ui.add(Segmented::new(&mut layout, &labels).width(b.width()))
+            }).changed() {
+                self.set_skin(ui.ctx, Skin::ALL[layout].0);
+            }
+        }
+        let mut look = self.extra.appearance.clamp();
+        let title = row(ui, 28.);
+        text(ui, title, tr("Theme"), 15., Weight::Semibold, text_color());
+        let mut changed = skin::gallery(ui, &mut look);
+        ui.space(6.);
+        if self.setting_switch(ui, tr("Take color from album art"), look.from_art) {
+            look.from_art ^= true;
+            changed = true;
+        }
+        if self.setting_switch(ui, tr("Animations"), look.animations) {
+            look.animations ^= true;
+            changed = true;
+        }
         if let Some(b) = self.setting(ui, tr("Accent color")) {
             let mut swatch = Color::hex(look.accent);
             let picked = ui.in_rect("appearance-accent", b, |ui| ui.add(ColorPicker::new(&mut swatch))).changed();
             if picked {
                 look.accent = swatch.to_hex() & 0xffffff;
+                look.from_art = false;
                 changed = true;
             }
         }
@@ -2276,7 +2222,7 @@ impl Desk {
                 crate::appearance::BackgroundMode::Color => 2,
                 crate::appearance::BackgroundMode::Gradient => 3,
                 crate::appearance::BackgroundMode::System => 4,
-                crate::appearance::BackgroundMode::Main => 5,
+                crate::appearance::BackgroundMode::Main => 0,
             };
             let names = [tr("Dark"), tr("Light"), tr("Custom color"), tr("Gradient"), tr("System")];
             let picked = ui.in_rect("appearance-bg", b, |ui| {
@@ -2357,129 +2303,7 @@ impl Desk {
         }
         self.v.settings_query = saved_query;
         if changed {
-            self.extra.appearance = look.clamp();
-            crate::appearance::set(self.extra.appearance);
-            let skin = self.extra.skin.unwrap_or_default();
-            self.look = Look::of(skin, &self.extra.glass);
-            self.look.apply(ui.ctx);
-            css::set_colors(self.extra.colors);
-            self.save();
-            ui.ctx.request_repaint();
-        }
-    }
-    fn kuntify_appearance(&mut self, ui: &mut Ui) {
-        let mut look = self.extra.appearance;
-        let mut changed = false;
-        let head = row(ui, 64.);
-        text(ui, sub(head, 0., 0., head.width(), 32.), tr("Appearance"), 28., Weight::Bold, text_color());
-        text(ui, sub(head, 0., 34., head.width(), 22.), tr("Choose a look. It applies to the main window and the mini player."), 13.5, Weight::Regular, muted_color());
-        ui.space(8.);
-        let theme_label = row(ui, 24.);
-        text(ui, theme_label, tr("Theme"), 14., Weight::Semibold, muted_color());
-        let cards = row(ui, 118.);
-        let gap = 12.;
-        let cw = ((cards.width() - gap) / 2.).max(120.);
-        let themes = [
-            (crate::appearance::BackgroundMode::Dark, tr("Dark")),
-            (crate::appearance::BackgroundMode::Light, tr("Light")),
-        ];
-        for (i, (mode, label)) in themes.into_iter().enumerate() {
-            let b = sub(cards, i as f32 * (cw + gap), 0., cw, 118.);
-            let on = look.dark() == (mode == crate::appearance::BackgroundMode::Dark);
-            let (r, _) = hit(ui, ("theme-card", i), b, label);
-            ui.painter().fill(b, 14., if on { accent_color().fade(0.18) } else { crate::spotify::card_color() });
-            if on {
-                ui.painter().stroke(b, 14., 2., accent_color());
-            }
-            let preview = sub(b, 12., 12., b.width() - 24., 68.);
-            let mut sample = look;
-            sample.background = mode;
-            let (top, _) = sample.bg_pair();
-            ui.painter().fill(preview, 10., top);
-            crate::logo::draw(ui, sub(preview, 8., 8., 22., 22.));
-            text(ui, sub(b, 12., 86., b.width() - 24., 24.), label, 14., Weight::Semibold, text_color());
-            if r.clicked() && !on {
-                look.background = mode;
-                changed = true;
-            }
-        }
-        ui.space(16.);
-        let accent_label = row(ui, 24.);
-        text(ui, accent_label, tr("Accent color"), 14., Weight::Semibold, muted_color());
-        let dots = row(ui, 44.);
-        let swatches = [0xef4444, 0x22c55e, 0xf5c518, 0x2f8cff, 0xec4899, 0x8b5cf6];
-        for (i, hex) in swatches.into_iter().enumerate() {
-            let b = sub(dots, i as f32 * 46., 4., 36., 36.);
-            let (r, _) = hit(ui, ("accent-dot", i), b, tr("Accent color"));
-            ui.painter().fill(b, Corner::Capsule, Color::hex(hex));
-            if look.accent == hex && !look.from_art {
-                ui.painter().stroke(b.expand(3.), Corner::Capsule, 2., text_color());
-            }
-            if r.clicked() {
-                look.accent = hex;
-                look.from_art = false;
-                changed = true;
-            }
-        }
-        ui.space(8.);
-        if let Some(b) = self.setting(ui, tr("Take color from album art")) {
-            let toggle = sub(b, b.width() - 46., (b.height() - 24.) * 0.5, 42., 24.);
-            if look_switch(ui, "appearance-from-art", toggle, &mut look.from_art) {
-                changed = true;
-            }
-        }
-        if let Some(b) = self.setting(ui, tr("Animations")) {
-            let toggle = sub(b, b.width() - 46., (b.height() - 24.) * 0.5, 42., 24.);
-            if look_switch(ui, "appearance-anim", toggle, &mut look.animations) {
-                changed = true;
-            }
-        }
-        if let Some(b) = self.setting(ui, tr("Corner roundness")) {
-            let mut corner = look.corner;
-            let track = sub(b, 0., 0., (b.width() - 52.).max(40.), b.height());
-            if ui.in_rect("appearance-corner-k", track, |ui| ui.add(Slider::new(&mut corner, 0.0..=28.0).width(track.width()))).changed() {
-                look.corner = corner;
-                changed = true;
-            }
-            text(ui, sub(b, b.width() - 48., 0., 48., b.height()), &format!("{:.0}px", look.corner), 13., Weight::Semibold, muted_color());
-        }
-        ui.space(12.);
-        let style_label = row(ui, 24.);
-        text(ui, style_label, tr("Mini player style"), 14., Weight::Semibold, muted_color());
-        let thumbs = row(ui, 72.);
-        let styles = [5u8, 6, 7, 8, 9, 10, 11, 12];
-        let tw = ((thumbs.width() - 8. * 7.) / 8.).max(64.);
-        let mut style = self.extra.mini_style.clamp(5, 12);
-        let mut style_changed = false;
-        for (i, id) in styles.into_iter().enumerate() {
-            let b = sub(thumbs, i as f32 * (tw + 8.), 0., tw, 72.);
-            let on = style == id;
-            let (r, _) = hit(ui, ("mini-style", id), b, tr("Mini player style"));
-            raised_card(ui, b, 12., 0., 0.);
-            if on {
-                ui.painter().stroke(b, 12., 2., accent_color());
-            }
-            let name = if id == 6 { tr("Island").to_string() } else { format!("{} {id}", tr("Style")) };
-            text(ui, sub(b, 6., 46., b.width() - 12., 20.), &name, 11., Weight::Semibold, text_color());
-            if r.clicked() && !on {
-                style = id;
-                style_changed = true;
-            }
-        }
-        if style_changed {
-            self.extra.mini_style = style;
-            self.save();
-            ui.ctx.request_repaint();
-        }
-        if changed {
-            self.extra.appearance = look.clamp();
-            crate::appearance::set(self.extra.appearance);
-            let skin = self.extra.skin.unwrap_or_default();
-            self.look = Look::of(skin, &self.extra.glass);
-            self.look.apply(ui.ctx);
-            css::set_colors(self.extra.colors);
-            self.save();
-            ui.ctx.request_repaint();
+            self.save_appearance(ui.ctx, look);
         }
     }
     fn color_settings(&mut self, ui: &mut Ui, query: &str) {
@@ -2671,8 +2495,12 @@ mod tests {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });
         assert_eq!(line(LibraryKind::Artist, "Artist"), "Artist");
         assert_eq!(line(LibraryKind::Playlist, "31abcdefghijklmnopqrstuvw0xy"), "Playlist");
-        assert_eq!(line(LibraryKind::Playlist, "Loop Collective"), "Playlist, Loop Collective");
-        assert_eq!(line(LibraryKind::Album, "Vera Lund"), "Album, Vera Lund");
+        for (skin, separator) in [(Skin::Kuntify, " • "), (Skin::Spotify, " • "), (Skin::Glass, ", ")] {
+            css::set_skin(skin);
+            assert_eq!(line(LibraryKind::Playlist, "Loop Collective"), format!("Playlist{separator}Loop Collective"));
+            assert_eq!(line(LibraryKind::Album, "Vera Lund"), format!("Album{separator}Vera Lund"));
+        }
+        css::set_skin(Skin::Kuntify);
         let counted = |kind| item_line(&LibraryItem { kind, count: Some(4), ..Default::default() });
         assert_eq!(counted(LibraryKind::LikedSongs), "4 songs");
         assert_eq!(counted(LibraryKind::Folder), "Folder");

@@ -68,6 +68,226 @@ fn preview(ui: &mut Ui, a: Rect, skin: Skin) {
         }
     }
 }
+/// A small live palette preview using the same fills as the main player.
+fn palette_card(ui: &mut Ui, b: Rect, sample: crate::appearance::Appearance, name: &str, selected: bool, hover: f32) {
+    let (top, bottom) = sample.bg_pair();
+    let accent = sample.accent_color();
+    let fg = if sample.dark() {
+        Color::WHITE
+    } else {
+        Color::hex(0x141725)
+    };
+    let sheet = sample.panel_fill();
+    let tile = sample.card_fill();
+    let preview = b.shrink(4.);
+    let mut p = ui.painter();
+    p.gradient(preview, 13., top, bottom, vec2(0.25, 1.));
+    let inner = preview.shrink(10.);
+    let w = inner.width();
+    let side = 0.22 * w;
+    p.fill(sub(inner, 0., 0., side, 55.), 5., sheet);
+    p.fill(sub(inner, 5., 6., 8., 8.), Corner::Capsule, accent);
+    for i in 0..3 {
+        p.fill(sub(inner, 5., 21. + i as f32 * 9., side - 10., 3.), 1.5, fg.fade(0.34));
+    }
+    let content = sub(inner, side + 5., 0., w - side - 5., 55.);
+    p.fill(content, 6., sheet);
+    let vinyl = sub(content, 5., 5., 26., 26.);
+    p.fill(vinyl, 4., tile);
+    p.fill(vinyl.shrink(3.), Corner::Capsule, fg.fade(0.78));
+    p.fill(vinyl.shrink(8.), Corner::Capsule, accent);
+    p.fill(vinyl.shrink(12.), Corner::Capsule, sheet);
+    let line = content.width() - 43.;
+    p.fill(sub(content, 37., 9., line, 5.), 2., fg.fade(0.85));
+    p.fill(sub(content, 37., 19., line * 0.65, 3.), 1.5, fg.fade(0.40));
+    let control = sub(content, 6., 37., 12., 12.);
+    p.fill(control, Corner::Capsule, accent);
+    p.icon(control.center(), 7., Icon::Play, crate::appearance::on_color(accent));
+    let track = sub(content, 22., 42., content.width() - 28., 2.5);
+    p.fill(track, 1., fg.fade(0.16));
+    p.fill(sub(track, 0., 0., track.width() * 0.46, 2.5), 1., accent);
+    let label = sub(inner, 0., 61., w, 22.);
+    if selected {
+        let dot = sub(label, w - 17., 3., 16., 16.);
+        p.fill(dot, Corner::Capsule, accent);
+        p.icon(dot.center(), 11., Icon::Check, crate::appearance::on_color(accent));
+    }
+    drop(p);
+    text(ui, sub(label, 1., 0., w - 19., 22.), name, 13.5, Weight::Bold, fg);
+    let border = if selected {
+        accent_color()
+    } else {
+        text_color().fade(0.08 + 0.28 * hover)
+    };
+    ui.painter()
+        .stroke(b.shrink(1.), 16., if selected { 2. } else { 1. }, border);
+}
+
+/// One row of named theme shortcuts. Reserve the same space for search as we use for hits.
+pub fn palette_width(step: f32) -> f32 {
+    step * crate::appearance::PALETTES.len() as f32
+}
+
+pub fn palette_row(ui: &mut Ui, area: Rect, look: &mut crate::appearance::Appearance) -> bool {
+    use crate::appearance::{on_color, PALETTES};
+    let step = area.width() / PALETTES.len() as f32;
+    let ink = if look.dark() { Color::WHITE } else { Color::hex(0x141414) };
+    let mut picked = None;
+    for (i, palette) in PALETTES.iter().enumerate() {
+        let cell = sub(area, i as f32 * step, 0., step, area.height());
+        let (r, hover) = hit_line(ui, ("top-theme", palette.name), cell.shrink(0.5), palette.name);
+        let on = palette.matches(*look);
+        if let Some(node) = ui.ctx.access_edit(r.id) {
+            node.role = Role::RadioButton;
+            node.toggled(on);
+        }
+        if r.hovered {
+            tooltip(ui.ctx, r.id, r.rect, palette.name);
+        }
+        let side = step - 10. + hover.clamp(0., 1.) * 2.;
+        let dot = Rect::from_center_size(cell.center(), vec2(side, side));
+        let accent = Color::hex(palette.accent);
+        let mut p = ui.painter();
+        p.fill(dot, Corner::Capsule, accent);
+        p.stroke(dot, Corner::Capsule, 1., ink.fade(0.24));
+        if on {
+            p.stroke(dot.expand(3.), Corner::Capsule, 1.8, ink);
+            p.icon(dot.center(), side * 0.68, Icon::Check, on_color(accent));
+        }
+        if r.clicked() && !on {
+            picked = Some(palette);
+        }
+    }
+    if let Some(palette) = picked {
+        palette.apply(look);
+    }
+    picked.is_some()
+}
+
+pub fn gallery(ui: &mut Ui, look: &mut crate::appearance::Appearance) -> bool {
+    use crate::appearance::PALETTES;
+    let cols = if ui.available_width() >= 580. {
+        4
+    } else if ui.available_width() >= 272. {
+        2
+    } else {
+        1
+    };
+    let gap = 10.;
+    let mut changed = false;
+    for group in PALETTES.chunks(cols) {
+        let a = row(ui, 111.);
+        let width = (a.width() - gap * (cols - 1) as f32) / cols as f32;
+        for (i, palette) in group.iter().enumerate() {
+            let b = sub(a, (width + gap) * i as f32, 0., width, 111.);
+            let (r, hover) = hit_line(ui, ("palette", palette.name), b, palette.name);
+            let on = palette.matches(*look);
+            if let Some(node) = ui.ctx.access_edit(r.id) {
+                node.role = Role::RadioButton;
+                node.toggled(on);
+            }
+            let mut sample = *look;
+            palette.apply(&mut sample);
+            palette_card(ui, b, sample, palette.name, on, hover);
+            if r.clicked() && !on {
+                *look = sample;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+#[test]
+fn header_shortcuts_apply_the_full_palette_at_both_widths() {
+    use crate::appearance::{Appearance, PALETTES};
+    use rust_glass::input::Event::*;
+    for step in [27., 33.] {
+        let mut ctx = Context::new();
+        let area = rect(120., 42., palette_width(step), 36.);
+        let mut look = Appearance { from_art: true, ..Default::default() };
+        for (i, expected) in PALETTES.iter().enumerate() {
+            let pos = vec2(area.left() + (i as f32 + 0.5) * step, area.center().y);
+            let mut changes = 0;
+            for (n, events) in [vec![], vec![PointerMoved(pos)], vec![PointerDown], vec![PointerUp]].into_iter().enumerate() {
+                ctx.begin_frame(vec2(640., 160.), 1., (i * 4 + n) as f64 / 60., &events);
+                region(&mut ctx, "top-bar", rect(0., 24., 640., 72.), |ui| {
+                    if palette_row(ui, area, &mut look) {
+                        changes += 1;
+                    }
+                });
+                ctx.end_frame();
+            }
+            assert_eq!(changes, 1, "{}", expected.name);
+            assert!(expected.matches(look), "{}", expected.name);
+        }
+    }
+}
+
+#[test]
+fn palette_round_trip_preserves_personal_controls() {
+    use crate::appearance::{Appearance, Density, PALETTES};
+    assert!(Skin::ALL.iter().all(|(s, _)| s.flat()));
+    for (n, p) in PALETTES.iter().enumerate() {
+        let mut a = Appearance {
+            corner: 23.,
+            font_size: 17.,
+            density: Density::Compact,
+            animations: false,
+            ..Default::default()
+        };
+        p.apply(&mut a);
+        let saved: Appearance = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+        assert_eq!(saved.clamp(), a);
+        assert_eq!(a.dark(), n < 5);
+        assert_eq!(
+            (a.corner, a.font_size, a.density, a.animations),
+            (23., 17., Density::Compact, false)
+        );
+        assert_eq!(a.bg_pair(), (Color::hex(p.top), Color::hex(p.bottom)));
+        assert_eq!(PALETTES.iter().filter(|v| v.matches(saved)).count(), 1);
+        assert_eq!(a.theme().blur, Some(0.));
+    }
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
+fn render_palette_gallery() {
+    use crate::appearance::{Appearance, PALETTES};
+    use rust_glass::headless::Headless;
+    struct Sample(Appearance);
+    impl App for Sample {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            crate::appearance::set(self.0);
+            css::set_skin(Skin::Kuntify);
+            let screen = ctx.screen;
+            let (top, bottom) = self.0.bg_pair();
+            ctx.background().gradient(screen, 0., top, bottom, vec2(0.28, 1.));
+            let panel = screen.shrink(20.);
+            ctx.background().fill(panel, 21., self.0.panel_fill());
+            region(ctx, "palette-sample", panel.shrink(24.), |ui| {
+                let head = row(ui, 38.);
+                text(ui, head, "Kuntify", 26., Weight::Bold, text_color());
+                let label = row(ui, 28.);
+                text(ui, label, tr("Theme"), 16., Weight::Semibold, muted_color());
+                gallery(ui, &mut self.0);
+            });
+        }
+    }
+    for (width, height, n) in [(928, 420, 1), (490, 670, 6)] {
+        let mut host = Headless::new(width, height, 1.).unwrap();
+        crate::setup_fonts(&mut host.ctx);
+        let mut look = Appearance::default();
+        PALETTES[n].apply(&mut look);
+        host.step(&mut Sample(look), 1. / 60., &[]);
+        let img = image::RgbaImage::from_raw(width, height, host.pixels()).unwrap();
+        if let Some(dir) = std::env::var_os("KUNTIFY_PREVIEW_DIR") {
+            img.save(std::path::Path::new(&dir).join(format!("themes-{width}.png")))
+                .unwrap();
+        }
+    }
+}
+
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
     let n = Skin::ALL.len() as f32;
@@ -99,9 +319,17 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
         ui.painter().stroke(b, 12., 2., accent_color().fade(t.max(h * 0.5)));
         let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
         preview(ui, pic, skin);
-        text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
+        text(
+            ui,
+            sub(b, 14., pic.height() + 20., w - 28., 24.),
+            name,
+            16.,
+            Weight::Bold,
+            WHITE,
+        );
         let l = clamp(ui, what, 13., Weight::Regular, w - 28., 2);
-        ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
+        ui.painter()
+            .text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
         if r.clicked() {
             picked = Some(skin)
         }
@@ -115,7 +343,10 @@ pub fn choose(ctx: &mut Context) -> Option<Skin> {
     let h = cards_height(w);
     let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
     region(ctx, "choose-skin", area, |ui| {
-        let (title, note) = (tr("How should Kuntify look?"), tr("You can switch at any time in Settings."));
+        let (title, note) = (
+            tr("How should Kuntify look?"),
+            tr("You can switch at any time in Settings."),
+        );
         let (a, b) = (sub(area, 0., 0., w, 44.), sub(area, 0., 48., w, 24.));
         mark_heading(ui, a, title);
         center(ui, a, title, 32., Weight::Bold, WHITE);
@@ -133,18 +364,31 @@ pub fn store(skin: Skin) {
 
 fn store_to(path: &std::path::Path, skin: Skin) {
     let old = user_data::read_settings(path);
-    let mut all = old.as_ref().and_then(|b| serde_json::from_slice::<serde_json::Map<_, _>>(b).ok()).unwrap_or_else(|| {
-        // What cannot be read is kept, like [`Desk::new`] does.
-        if old.is_some() {
-            let _ = std::fs::copy(path, path.with_extension("json.bak"));
-        }
-        Default::default()
-    });
+    let mut all = old
+        .as_ref()
+        .and_then(|b| serde_json::from_slice::<serde_json::Map<_, _>>(b).ok())
+        .unwrap_or_else(|| {
+            // What cannot be read is kept, like [`Desk::new`] does.
+            if old.is_some() {
+                let _ = std::fs::copy(path, path.with_extension("json.bak"));
+            }
+            Default::default()
+        });
     all.insert("skin".into(), serde_json::json!(skin));
     let _ = user_data::write_settings(path, serde_json::Value::Object(all).to_string().as_bytes());
 }
 
 impl Desk {
+    pub fn save_appearance(&mut self, ctx: &mut Context, look: crate::appearance::Appearance) {
+        self.extra.appearance = look.clamp();
+        crate::appearance::set(self.extra.appearance);
+        css::set_colors(self.extra.colors);
+        self.look = Look::of(self.extra.skin.unwrap_or_default(), &self.extra.glass);
+        self.look.apply(ctx);
+        self.save();
+        ctx.request_repaint();
+    }
+
     pub fn set_skin(&mut self, ctx: &mut Context, skin: Skin) {
         if css::spotify() && skin != Skin::Spotify && self.editing_mix() {
             self.request_mix_action(mixer::MixAction::ChangeSkin(skin), ctx);
@@ -177,10 +421,17 @@ fn a_choice_before_signing_in_keeps_the_other_settings() {
     assert_eq!(read(), serde_json::json!({ "skin": Skin::Glass }));
     std::fs::write(&path, r#"{ "zoom": 1, "of a later version": [2] }"#).unwrap();
     store_to(&path, Skin::Spotify);
-    assert_eq!(read(), serde_json::json!({ "skin": Skin::Spotify, "zoom": 1, "of a later version": [2] }));
+    assert_eq!(
+        read(),
+        serde_json::json!({ "skin": Skin::Spotify, "zoom": 1, "of a later version": [2] })
+    );
     let extra: Extras = serde_json::from_value(read()).unwrap();
     assert_eq!((extra.skin, extra.zoom, extra.lyric_size), (Some(Skin::Spotify), 1, 1));
-    assert_eq!(serde_json::from_str::<Extras>("{}").unwrap().skin, None, "older settings ask once");
+    assert_eq!(
+        serde_json::from_str::<Extras>("{}").unwrap().skin,
+        None,
+        "older settings ask once"
+    );
 
     std::fs::write(&path, "{ damaged").unwrap();
     store_to(&path, Skin::Glass);

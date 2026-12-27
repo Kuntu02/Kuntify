@@ -347,12 +347,17 @@ impl Desk {
             (Icon::Search, "Search", Route::Search(String::new()), matches!(self.route, Route::Search(_))),
             (Icon::Library, "Library", Route::library(), matches!(self.route, Route::Library(_))),
             (Icon::Heart, "Favorites", Route::item(LIKED), self.route.uri() == LIKED),
+            (Icon::Clock, "Recents", Route::Recents(0), matches!(self.route, Route::Recents(_))),
+            (Icon::Folder, "Local files", Route::Files, self.route == Route::Files),
             (Icon::Gear, "Settings", Route::Settings, self.route == Route::Settings),
         ];
         let mut y = 14. + 46. + 22.;
-        let step = 58.;
+        let extra_links = a.height() >= 420.;
+        let count = if extra_links { 7. } else { 5. };
+        let step = ((a.height() - y - 56.) / count).clamp(30., 58.);
         for (n, (glyph, label, route, on)) in items.into_iter().enumerate() {
-            let row = sub(a, 10., y, a.width() - 20., 50.);
+            if !extra_links && matches!(glyph, Icon::Clock | Icon::Folder) { continue; }
+            let row = sub(a, 10., y, a.width() - 20., step - 4.);
             y += step;
             let (r, h) = hit(ui, ("kuntify-rail", n), row, tr(label));
             let selected = look.card_fill();
@@ -363,6 +368,7 @@ impl Desk {
             };
             if on {
                 ui.painter().fill(row, 12., selected);
+                ui.painter().fill(sub(row, 1., row.height()*0.25, 3., row.height()*0.5), 1.5, accent_color());
             } else if h > 0.01 {
                 ui.painter().fill(row, 12., hover);
             }
@@ -394,11 +400,19 @@ impl Desk {
             if css::kuntify() {
                 let dark = self.extra.appearance.dark();
                 let ink = if dark { Color::WHITE } else { Color::hex(0x141414) };
-                let swatch_left = w - 18. - 36. - 14. - (28. * 6. + 10. * 5.);
-                let brand_size = 30. * 1.14;
+                let step = if w < 880. { 27. } else { 33. };
+                let row_w = skin::palette_width(step);
+                let theme_btn = sub(a, w - 18. - 36., 18., 36., 36.);
+                let swatch_left = theme_btn.left() - 10. - row_w;
+                let brand_size = 30.;
                 let brand_w = ui.ctx.measure("Kuntify", brand_size, Weight::Bold).x + 8.;
-                text(ui, rect(brand_x, a.top() + 16., brand_w, 40.), "Kuntify", brand_size, Weight::Bold, Color::hex(0x1ded59));
-                let field_left = brand_x + brand_w + 16.;
+                let brand_x = brand_x.min(swatch_left - brand_w - 192.).max(16.);
+                let field_left = if brand_x + brand_w + 16. <= swatch_left {
+                    text(ui, rect(brand_x, a.top() + 16., brand_w, 40.), "Kuntify", brand_size, Weight::Bold, if dark { Color::hex(0x38eb8e) } else { Color::hex(0x065438) });
+                    brand_x + brand_w + 16.
+                } else {
+                    16.
+                };
                 let field_w = (swatch_left - 16. - field_left).min(360.);
                 if field_w >= 160. {
                     let field = rect(field_left, a.top() + 16., field_w, 40.);
@@ -407,46 +421,21 @@ impl Desk {
                     });
                 }
                 let mut look = self.extra.appearance;
-                let mut changed = false;
-                let theme_btn = sub(a, w - 18. - 36., 18., 36., 36.);
-                let swatches = [0xef4444, 0x22c55e, 0xf5c518, 0x2f8cff, 0xec4899, 0x8b5cf6];
-                let side = 28.;
-                let gap = 10.;
-                let row_w = side * 6. + gap * 5.;
-                let row_left = theme_btn.left() - 14. - row_w;
-                for (i, hex) in swatches.into_iter().enumerate() {
-                    let b = rect(row_left + i as f32 * (side + gap), a.top() + 22., side, side);
-                    let (hit_r, _) = hit(ui, ("top-accent", i), b.expand(3.), tr("Accent color"));
-                    let selected = look.accent == hex && !look.from_art;
-                    if selected {
-                        ui.painter().stroke(b.expand(3.), Corner::Capsule, 2., ink);
-                    }
-                    ui.painter().fill(b, Corner::Capsule, Color::hex(hex));
-                    if hit_r.clicked() {
-                        look.accent = hex;
-                        look.from_art = false;
-                        changed = true;
-                    }
-                }
+                let themes = rect(swatch_left, theme_btn.top(), row_w, theme_btn.height());
+                let mut changed = skin::palette_row(ui, themes, &mut look);
                 let (theme_hit, theme_hover) = hit(ui, "theme-toggle", theme_btn, tr("Theme"));
                 let base = look.card_fill();
                 let theme_face = if theme_hover > 0.2 { base.lerp(if dark { Color::WHITE } else { Color::BLACK }, 0.08) } else { base };
                 ui.painter().fill(theme_btn, Corner::Capsule, theme_face);
                 let theme_icon = if dark { Icon::Moon } else { Icon::Sun };
                 ui.painter().icon(theme_btn.center(), 22., theme_icon, ink);
-                if !dark {
-                    ui.painter().icon(theme_btn.center(), 22., theme_icon, ink);
-                }
+
                 if theme_hit.clicked() {
                     look.background = look.cycle_background();
                     changed = true;
                 }
                 if changed {
-                    self.extra.appearance = look.clamp();
-                    crate::appearance::set(self.extra.appearance);
-                    css::set_colors(self.extra.colors);
-                    self.save();
-                    ui.ctx.request_repaint();
+                    self.save_appearance(ui.ctx, look);
                 }
                 return;
             }

@@ -121,6 +121,70 @@ impl Default for Appearance {
     }
 }
 
+/// A preset only supplies colors. Typography, player style and motion stay independent.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub name: &'static str,
+    pub top: u32,
+    pub bottom: u32,
+    pub accent: u32,
+}
+
+impl Palette {
+    const fn new(name: &'static str, top: u32, bottom: u32, accent: u32) -> Self {
+        Self {
+            name,
+            top,
+            bottom,
+            accent,
+        }
+    }
+    pub fn apply(self, look: &mut Appearance) {
+        look.background = BackgroundMode::Gradient;
+        look.gradient_top = self.top;
+        look.gradient_bottom = self.bottom;
+        look.accent = self.accent;
+        look.from_art = false;
+    }
+    pub fn matches(self, look: Appearance) -> bool {
+        look.background == BackgroundMode::Gradient
+            && (look.gradient_top, look.gradient_bottom, look.accent, look.from_art)
+                == (self.top, self.bottom, self.accent, false)
+    }
+}
+
+pub const PALETTES: [Palette; 8] = [
+    Palette::new("Midnight", 0x192031, 0x070910, 0x9eafff),
+    Palette::new("Forest", 0x123933, 0x071413, 0x50e5a4),
+    Palette::new("Orchid", 0x422854, 0x141126, 0xe3a3ff),
+    Palette::new("Ember", 0x51292a, 0x180f15, 0xff996e),
+    Palette::new("Ocean", 0x103e5a, 0x071321, 0x57d5fc),
+    Palette::new("Dune", 0xefe1ca, 0xfffaf0, 0x9b4224),
+    Palette::new("Lilac", 0xe2dcff, 0xf9f6ff, 0x6a39c9),
+    Palette::new("Mint", 0xcdece3, 0xf2fbf8, 0x00765b),
+];
+
+fn brightness(c: Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+/// Use a contrasting foreground even for yellow or very pale transport buttons.
+pub fn on_color(c: Color) -> Color {
+    let linear = |x: f32| {
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let lum = 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b);
+    if lum > 0.179 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
 impl Appearance {
     pub fn clamp(mut self) -> Self {
         // Earlier alphas shipped this purple as the default accent.
@@ -133,12 +197,9 @@ impl Appearance {
         self.background_color &= 0xffffff;
         self.gradient_top &= 0xffffff;
         self.gradient_bottom &= 0xffffff;
-        // Only light and dark remain. Older main, gradient, and system looks fold into those two.
-        self.background = if self.wants_light() {
-            BackgroundMode::Light
-        } else {
-            BackgroundMode::Dark
-        };
+        if self.background == BackgroundMode::Main {
+            self.background = BackgroundMode::Dark;
+        }
         self
     }
 
@@ -146,9 +207,9 @@ impl Appearance {
         match self.background {
             BackgroundMode::Light => true,
             BackgroundMode::System => system_prefers_light(),
-            BackgroundMode::Color => {
-                let c = Color::hex(self.background_color);
-                0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b >= 0.55
+            BackgroundMode::Color => brightness(Color::hex(self.background_color)) >= 0.55,
+            BackgroundMode::Gradient => {
+                brightness(Color::hex(self.gradient_top).lerp(Color::hex(self.gradient_bottom), 0.5)) >= 0.55
             }
             _ => false,
         }
@@ -172,14 +233,17 @@ impl Appearance {
         !self.wants_light()
     }
 
-    /// Both themes are gradients tinted by the chosen color.
     pub fn mesh(self) -> bool {
-        true
+        !matches!(self.background, BackgroundMode::Color | BackgroundMode::Gradient)
     }
 
     /// 1 dark gradient, 2 light gradient.
     pub fn look_id(self) -> u8 {
-        if self.dark() { 1 } else { 2 }
+        if self.dark() {
+            1
+        } else {
+            2
+        }
     }
 
     pub fn cycle_background(self) -> BackgroundMode {
@@ -190,11 +254,18 @@ impl Appearance {
         }
     }
 
-    /// Dark: deep color into near-black. Light: pale color into white.
     pub fn bg_pair(self) -> (Color, Color) {
+        match self.background {
+            BackgroundMode::Gradient => return (Color::hex(self.gradient_top), Color::hex(self.gradient_bottom)),
+            BackgroundMode::Color => return (Color::hex(self.background_color), Color::hex(self.background_color)),
+            _ => {}
+        }
         let accent = self.accent_color();
         if self.dark() {
-            (accent.lerp(Color::hex(0x101218), 0.38), accent.lerp(Color::hex(0x050506), 0.84))
+            (
+                accent.lerp(Color::hex(0x101218), 0.38),
+                accent.lerp(Color::hex(0x050506), 0.84),
+            )
         } else {
             (accent.lerp(Color::WHITE, 0.62), Color::WHITE)
         }
@@ -207,6 +278,15 @@ impl Appearance {
 
     /// Panels are a darker or lighter shade of the chosen color.
     pub fn panel_fill(self) -> Color {
+        if !self.mesh() {
+            let (top, bottom) = self.bg_pair();
+            let base = bottom.lerp(top, 0.36);
+            return if self.dark() {
+                base.lerp(Color::hex(0x11141c), 0.44)
+            } else {
+                base.lerp(Color::WHITE, 0.63)
+            };
+        }
         let accent = self.accent_color();
         if self.dark() {
             accent.lerp(Color::hex(0x08090e), 0.74)
@@ -229,9 +309,21 @@ impl Appearance {
         let dark = self.dark();
         let (top, bottom) = self.bg_pair();
         let accent = Color::hex(self.effective_accent());
-        let text = if dark { Color::hex(0xf7f7f7) } else { Color::hex(0x141414) };
-        let muted = if dark { Color::hex(0xc8c8c8) } else { Color::hex(0x2a2a2a) };
-        let faint = if dark { Color::hex(0x9a9a9a) } else { Color::hex(0x3a3a3a) };
+        let text = if dark {
+            Color::hex(0xf7f7f7)
+        } else {
+            Color::hex(0x141414)
+        };
+        let muted = if dark {
+            Color::hex(0xc8c8c8)
+        } else {
+            Color::hex(0x2a2a2a)
+        };
+        let faint = if dark {
+            Color::hex(0x9a9a9a)
+        } else {
+            Color::hex(0x3a3a3a)
+        };
         let panel = self.panel_fill();
         let card = self.card_fill();
         let button = if dark {
@@ -242,7 +334,7 @@ impl Appearance {
         css::CustomTheme {
             bg_top: Some(top),
             bg_bottom: Some(bottom),
-            bg_glow: Some(accent.fade(if dark { 0.34 } else { 0.22 })),
+            bg_glow: Some(Color::TRANSPARENT),
             wallpaper_opacity: Some(0.),
             accent: Some(accent),
             text: Some(text),
@@ -253,11 +345,15 @@ impl Appearance {
             button_hover_bg: Some(button.lerp(if dark { Color::WHITE } else { accent }, 0.10)),
             button_border: Some(Color::TRANSPARENT),
             button_active_bg: Some(accent),
-            button_active_color: Some(Color::WHITE),
+            button_active_color: Some(on_color(accent)),
             play_bg: Some(accent),
             play_bg_bottom: Some(accent),
-            play_color: Some(Color::WHITE),
-            icon_color: Some(if dark { Color::hex(0xf5f5f5) } else { Color::hex(0x141414) }),
+            play_color: Some(on_color(accent)),
+            icon_color: Some(if dark {
+                Color::hex(0xf5f5f5)
+            } else {
+                Color::hex(0x141414)
+            }),
             panel: Some(panel),
             surface_bg: Some(card),
             surface_border: Some(if dark { Color::white(0.12) } else { accent.fade(0.16) }),

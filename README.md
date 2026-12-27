@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.12.5-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.12.5"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.12.7-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.12.7"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuntu02/Kuntify?style=flat-square" alt="MIT license"></a>
@@ -72,9 +72,9 @@ Kuntify is not affiliated with Spotify AB. It is a derivative of [Rustify](https
 
 ## Download
 
-Kuntify now includes a five-second welcome with three startup melodies. Choose **Settings → Mini player → Startup melody** to select the sound for the next launch.
+Kuntify includes a six-second welcome and four startup melodies. The default eight-second excerpt of Get Away (Slowed) by dxxm and Raingen fades out over the first two seconds in the main window. Choose any of the eight matte palettes from the Kuntify header, or switch between two layouts in Settings → Appearance. Choose **Settings → Mini player → Startup melody** to select the sound for the next launch.
 
-[**Download Kuntify for Windows x64**](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.12.5/Kuntify.exe) · [Release notes and checksums](https://github.com/Kuntu02/Kuntify/releases/tag/windows-exe-0.2.0-alpha.12.5) · [Монгол заавар](BUILD.md)
+[**Download Kuntify for Windows x64**](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.12.7/Kuntify.exe) · [Release notes and checksums](https://github.com/Kuntu02/Kuntify/releases/tag/windows-exe-0.2.0-alpha.12.7) · [Монгол заавар](BUILD.md)
 
 This is a portable application. If you use alpha.8, close both windows and replace the old executable once. Your sign-in and settings stay in place. Earlier copies had update checks disabled.
 

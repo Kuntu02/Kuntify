@@ -1,3 +1,18 @@
+# Kuntify 0.2.0-alpha.12.7
+
+## What’s new
+
+- **Quick themes** Pick any of the eight themes from the Kuntify header. Hover to see its name. A check marks your selection.
+- **Softer startup** Get Away fades in gently and continues fading out for two seconds after the six-second welcome.
+
+# Kuntify 0.2.0-alpha.12.6
+
+## What’s new
+
+- **Startup** A six-second welcome with Get Away (Slowed). Four melodies are available in Settings.
+- **Appearance** Choose a matte color palette and switch between Kuntify and Classic layouts.
+- **Personalization** Adjust spacing, text size and solid or gradient backgrounds. Both layouts keep the Kuntify mini player.
+
 # Kuntify 0.2.0-alpha.12.5
 
 ## What’s new

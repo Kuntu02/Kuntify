@@ -998,11 +998,6 @@ impl Desk {
         }
     }
     fn kuntify_home(&mut self, ui: &mut Ui, h: &HomeData) {
-        let name = match self.pages.get(&Route::Profile).map(AsRef::as_ref) {
-            Some(Page::Profile(p)) if !p.display_name.is_empty() => p.display_name.clone(),
-            _ => tr("You").to_string(),
-        };
-        let _ = name;
         let hero = h.sections.iter().flat_map(|s| s.cards.iter()).find(|c| c.art.pick(64).is_some()).cloned();
         if let Some(card) = hero {
             ui.space(8.);
@@ -1010,6 +1005,11 @@ impl Desk {
             self.card(ui, "kuntify-hero", b, &card, self.card_target(&card), (sub(b, 16., 16., 164., 164.), false), |d, ui, r, hover| {
                 let down = press(ui, r);
                 let face = raised_card(ui, b, 18., hover, down);
+                let look = crate::appearance::current();
+                let base = crate::spotify::card_color();
+                let tint = d.art.color(&card.art).map(Color::hex).unwrap_or_else(accent_color);
+                let depth = if look.dark() {0.27} else {0.17};
+                ui.painter().gradient(face, look.corner.min(18.), base.lerp(tint, depth), base, vec2(1.,0.22));
                 let art = sub(face, 16., 16., 164., 164.);
                 d.cover(ui, art, &card.art, false, fallback(&card));
                 let x = art.right() - face.left() + 22.;
@@ -1026,9 +1026,10 @@ impl Desk {
                 } else if ph > 0.2 {
                     face_btn = face_btn.lerp(Color::WHITE, 0.08);
                 }
-                ui.painter().fill(play, 12., face_btn);
-                ui.painter().icon(vec2(play.left() + 22., play.center().y), 16., Icon::Play, Color::WHITE);
-                text(ui, sub(play, 40., 0., play.width() - 48., play.height()), label, 15., Weight::Semibold, Color::WHITE);
+                let on_button = crate::appearance::on_color(face_btn);
+                ui.painter().fill(play, Corner::Capsule, face_btn);
+                ui.painter().icon(vec2(play.left() + 22., play.center().y), 16., Icon::Play, on_button);
+                text(ui, sub(play, 40., 0., play.width() - 48., play.height()), label, 15., Weight::Semibold, on_button);
                 pr.clicked()
             });
         }
@@ -1038,10 +1039,11 @@ impl Desk {
             let title = row(ui, 28.);
             text(ui, sub(title, 2., 0., title.width() - 80., 28.), tr("Recently listened"), 18., Weight::Bold, text_color());
             let gap = 12.;
-            let n = picks.len() as f32;
-            let tw = ((ui.available_width() - gap * (n - 1.)) / n).clamp(96., 160.);
+            let columns = ((ui.available_width() + gap) / (100. + gap)).floor().max(1.) as usize;
+            let n = picks.len().min(columns) as f32;
+            let tw = ((ui.available_width() - gap * (n - 1.)) / n).min(180.);
             let line = row(ui, tw + 52.);
-            for (i, card) in picks.iter().enumerate() {
+            for (i, card) in picks.iter().take(columns).enumerate() {
                 let b = sub(line, i as f32 * (tw + gap), 0., tw, tw + 48.);
                 self.tile(ui, ("kuntify-pick", i, &card.uri), b, card, self.card_target(card));
             }
