@@ -114,3 +114,19 @@
       };
     };
 }
+
+
+
+#Requires AutoHotkey v2.0
+#SingleInstance Force
+
+$Insert::Return
+
+~$l::
+{
+    if !KeyWait("l", "T2")
+    {
+        Send "{Insert}"
+        KeyWait "l"
+    }
+}
