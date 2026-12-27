@@ -1812,6 +1812,7 @@ impl Desk {
         if !searching { group(ui, tr("Mini player")); }
         if self.setting_switch(ui, tr("Open the mini player when playback starts"), self.extra.mini_auto) {
             self.extra.mini_auto ^= true;
+            if self.extra.mini_auto { crate::float_mini::allow_auto_open(); }
             self.save();
         }
         if self.setting_switch(ui, tr("Startup sound"), self.extra.startup_sound()) {

@@ -2,7 +2,7 @@
 //! The UI thread sends playback snapshots and receives player commands.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,7 +46,12 @@ pub enum Command {
     Style(u8),
 }
 
-static OPEN: AtomicBool = AtomicBool::new(false);
+// A deliberate × must not be undone by the next player snapshot. The
+// automatic opening preference takes effect again on the next launch.
+const IDLE: u8 = 0;
+const OPEN: u8 = 1;
+const DISMISSED: u8 = 2;
+static VISIBILITY: AtomicU8 = AtomicU8::new(IDLE);
 static SNAP: Mutex<Snapshot> = Mutex::new(Snapshot {
     title: String::new(),
     artist: String::new(),
@@ -107,7 +112,11 @@ pub fn poll() -> Option<Command> {
 }
 
 pub fn is_open() -> bool {
-    OPEN.load(Ordering::Acquire)
+    VISIBILITY.load(Ordering::Acquire) == OPEN
+}
+
+pub fn allow_auto_open() {
+    let _ = VISIBILITY.compare_exchange(DISMISSED, IDLE, Ordering::AcqRel, Ordering::Acquire);
 }
 
 pub fn publish(snapshot: Snapshot) {
@@ -137,20 +146,38 @@ pub fn shows_progress() -> bool {
     is_open()
 }
 
-pub fn open(style: u8) {
-    // Select the saved style before the window thread reads its geometry.
-    if !is_open() {
-        if let Ok(mut snap) = SNAP.lock() {
-            snap.style = style.clamp(5, 12);
-        }
+fn claim_open(state: &AtomicU8, automatic: bool) -> bool {
+    if automatic {
+        state
+            .compare_exchange(IDLE, OPEN, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    } else {
+        state.store(OPEN, Ordering::Release);
+        true
     }
-    OPEN.store(true, Ordering::Relaxed);
+}
+
+pub fn open(style: u8, automatic: bool) {
+    if !claim_open(&VISIBILITY, automatic) {
+        return;
+    }
+    // Select the saved style before the window thread reads its geometry.
+    if let Ok(mut snap) = SNAP.lock() {
+        snap.style = style.clamp(5, 12);
+    }
     #[cfg(windows)]
     imp::open();
 }
 
+pub fn raise_if_open() {
+    #[cfg(windows)]
+    if is_open() {
+        imp::raise_existing();
+    }
+}
+
 pub fn close() {
-    OPEN.store(false, Ordering::Relaxed);
+    VISIBILITY.store(DISMISSED, Ordering::Release);
     #[cfg(windows)]
     imp::close();
 }
@@ -218,6 +245,9 @@ mod imp {
     static ART_LOADING: Mutex<String> = Mutex::new(String::new());
     static HOVER: AtomicBool = AtomicBool::new(false);
     static LOGO_HOVER: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static CLOSE_PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
     static WHEEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
     struct Art {
@@ -614,11 +644,14 @@ mod imp {
             }
             std::thread::Builder::new().name("kuntify-mini".into()).spawn(run).ok();
         } else {
-            let raw = HWND_RAW.load(Ordering::Relaxed);
-            if raw != 0 {
-                unsafe {
-                    let _ = PostMessageW(Some(hwnd()), REOPEN, WPARAM(0), LPARAM(0));
-                }
+            raise_existing();
+        }
+    }
+
+    pub fn raise_existing() {
+        if HWND_RAW.load(Ordering::Relaxed) != 0 {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd()), REOPEN, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -633,13 +666,20 @@ mod imp {
     }
 
     fn request_close(hwnd: HWND) {
-        save_place(hwnd);
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        if !is_open() {
+            return;
         }
-        // Do not restore the main window. Wake its event loop even when it
-        // is hidden, so it can honor Quit after both X buttons were used.
-        OPEN.store(false, Ordering::Release);
+        CLOSE_PRESSED.set(false);
+        save_place(hwnd);
+        // Hide this independent window without transferring focus to the
+        // main window or changing the order of any other windows.
+        unsafe {
+            let flags = SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+            if SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_err() {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        VISIBILITY.store(DISMISSED, Ordering::Release);
         wake();
     }
 
@@ -706,7 +746,7 @@ mod imp {
             present(hwnd);
             raise(hwnd);
             let _ = SetTimer(Some(hwnd), TIMER_TOP, 3000, None);
-            if OPEN.load(Ordering::Relaxed) {
+            if is_open() {
                 let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
             let mut msg = MSG::default();
@@ -1303,6 +1343,116 @@ mod imp {
         use super::*;
 
         #[test]
+        #[ignore = "dedicated Windows test process with isolated LOCALAPPDATA"]
+        fn native_close_does_not_restore_the_main_window() {
+            use crate::{after_mini, main_close_action, AfterMini, CloseAction, CloseBehavior};
+            use windows::core::w;
+            // The event handler saves placement, so never run against a user profile.
+            let root = std::env::var_os("KUNTIFY_TEMP_PLAYER_TEST").expect("temporary directory");
+            assert_eq!(std::env::var_os("LOCALAPPDATA").as_ref(), Some(&root));
+            assert!(std::path::Path::new(&root).ends_with("kuntify-window-tests"));
+            unsafe {
+                let create = || {
+                    CreateWindowExW(
+                        WS_EX_TOOLWINDOW,
+                        w!("STATIC"),
+                        w!("Kuntify test"),
+                        WS_POPUP,
+                        -20000,
+                        -20000,
+                        432,
+                        80,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap()
+                };
+                let main = create();
+                let mini = create();
+                let main_state = || (IsWindowVisible(main).as_bool(), IsIconic(main).as_bool());
+                let send = |msg, x: i32, y: i32| {
+                    wndproc(mini, msg, WPARAM(0), LPARAM(((y << 16) | x) as isize));
+                };
+                let mut song = Snapshot {
+                    playing: true,
+                    style: 6,
+                    ..Snapshot::default()
+                };
+                for mode in [SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE, SW_HIDE] {
+                    let _ = ShowWindow(main, mode);
+                    let _ = ShowWindow(mini, SW_SHOWNOACTIVATE);
+                    let before = main_state();
+                    let main_closed = mode == SW_HIDE;
+                    if main_closed {
+                        assert_eq!(
+                            main_close_action(false, true, CloseBehavior::Quit),
+                            CloseAction::KeepMini
+                        );
+                    }
+                    claim_open(&VISIBILITY, false);
+                    song.position_ms += 1000;
+                    *SNAP.lock().unwrap() = song.clone();
+                    let (width, height) = client_size(mini);
+                    let r = layout(mini, width, height).close;
+                    let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                    // Releasing away from × must cancel, without closing or seeking.
+                    send(WM_LBUTTONDOWN, x, y);
+                    send(WM_LBUTTONUP, 2, 2);
+                    assert!(is_open() && IsWindowVisible(mini).as_bool());
+                    send(WM_LBUTTONDOWN, x, y);
+                    assert!(is_open());
+                    send(WM_LBUTTONUP, x, y);
+                    assert!(!is_open() && !IsWindowVisible(mini).as_bool());
+                    assert_eq!(before, main_state());
+                    assert_eq!(poll(), None, "no show, stop or pause command");
+                    assert_eq!(*SNAP.lock().unwrap(), song);
+                    let next = after_mini(main_closed, is_open(), false);
+                    assert_eq!(
+                        next,
+                        if main_closed {
+                            AfterMini::Exit
+                        } else {
+                            AfterMini::LeaveMainAlone
+                        }
+                    );
+                }
+                DestroyWindow(mini).unwrap();
+                DestroyWindow(main).unwrap();
+            }
+        }
+
+        #[test]
+        fn dismissed_mini_stays_closed_until_an_explicit_open() {
+            let state = AtomicU8::new(IDLE);
+            assert!(claim_open(&state, true));
+            assert!(!claim_open(&state, true));
+            state.store(DISMISSED, Ordering::Release);
+            assert!(!claim_open(&state, true));
+            assert_eq!(state.load(Ordering::Acquire), DISMISSED);
+            assert!(claim_open(&state, false));
+            assert_eq!(state.load(Ordering::Acquire), OPEN);
+        }
+
+        #[test]
+        fn close_is_separate_from_back_and_resize() {
+            for style in 5..=12 {
+                for (w, h, dpi) in [(300, 56, 1.), (433, 80, 1.25), (450, 588, 1.25), (640, 800, 2.)] {
+                    let l = responsive_layout(style, w, h, dpi);
+                    for x in l.close.left..l.close.right {
+                        for y in l.close.top..l.close.bottom {
+                            assert!(hit(&l, x, y) == Hit::Close);
+                        }
+                    }
+                    if l.expanded {
+                        assert!(hit(&l, l.back.left + 1, l.back.top + 1) == Hit::Back);
+                    }
+                }
+            }
+        }
+
+        #[test]
         fn controls_fit_at_every_breakpoint() {
             for dpi in [1., 1.25, 1.5, 1.75, 2.] {
                 for style in 5..=12 {
@@ -1782,7 +1932,7 @@ mod imp {
             }
             WM_ERASEBKGND => LRESULT(1),
             REOPEN => {
-                if OPEN.load(Ordering::Relaxed) {
+                if is_open() {
                     restore_visible(hwnd);
                     present(hwnd);
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -1811,7 +1961,7 @@ mod imp {
                 if TIMER_MS.swap(want, Ordering::Relaxed) != want {
                     let _ = SetTimer(Some(hwnd), TIMER_TOP, want, None);
                 }
-                if PINNED.load(Ordering::Relaxed) && OPEN.load(Ordering::Relaxed) && !topmost(hwnd) {
+                if PINNED.load(Ordering::Relaxed) && is_open() && !topmost(hwnd) {
                     raise(hwnd);
                 }
                 LRESULT(0)
@@ -1836,13 +1986,28 @@ mod imp {
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
+            WM_MOUSEACTIVATE if (lparam.0 >> 16) as u16 == WM_LBUTTONDOWN as u16 => {
+                let pos = GetMessagePos();
+                let mut pt = POINT {
+                    x: pos as i16 as i32,
+                    y: (pos >> 16) as i16 as i32,
+                };
+                let (w, h) = client_size(hwnd);
+                if ScreenToClient(hwnd, &mut pt).as_bool() && contains(layout(hwnd, w, h).close, pt.x, pt.y) {
+                    return LRESULT(MA_NOACTIVATE as isize);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
             WM_LBUTTONDOWN => {
                 let (x, y, pt) = pointer_coords(hwnd, lparam);
-                let _ = SetForegroundWindow(hwnd);
-                let _ = SetFocus(Some(hwnd));
                 note_pointer(hwnd);
                 let (w, h) = client_size(hwnd);
                 let lay = layout(hwnd, w, h);
+                let target = hit(&lay, x, y);
+                if target != Hit::Close {
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
+                }
                 let edge = edge_at(hwnd, x, y, &lay);
                 if edge != Edge::None {
                     let mut rc = RECT::default();
@@ -1861,7 +2026,7 @@ mod imp {
                     SetCapture(hwnd);
                     return LRESULT(0);
                 }
-                match hit(&lay, x, y) {
+                match target {
                     Hit::Like => push(Command::Like),
                     Hit::Play => push(Command::Toggle),
                     Hit::Next => push(Command::Next),
@@ -1883,7 +2048,12 @@ mod imp {
                     }
                     Hit::ToggleSize => resize_mode(hwnd, false),
                     Hit::Back => push(Command::ShowMain),
-                    Hit::Close => request_close(hwnd),
+                    Hit::Close => {
+                        // Consume the complete click here. Hiding on button-down
+                        // would deliver the release to the window underneath.
+                        SetCapture(hwnd);
+                        CLOSE_PRESSED.set(true);
+                    }
                     Hit::Seek => {
                         SEEKING.store(true, Ordering::Relaxed);
                         seek_at(hwnd, x, &lay);
@@ -1941,14 +2111,23 @@ mod imp {
             }
             WM_LBUTTONUP => {
                 // A fast drag may have no intermediate WM_MOUSEMOVE at all.
-                let (x, _, pt) = pointer_coords(hwnd, lparam);
+                let (x, y, pt) = pointer_coords(hwnd, lparam);
                 let (w, h) = client_size(hwnd);
-                update_drag(hwnd, pt, x, &layout(hwnd, w, h));
+                let lay = layout(hwnd, w, h);
+                if CLOSE_PRESSED.replace(false) {
+                    let _ = ReleaseCapture();
+                    if hit(&lay, x, y) == Hit::Close {
+                        request_close(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                update_drag(hwnd, pt, x, &lay);
                 finish_drag(hwnd);
                 let _ = ReleaseCapture();
                 LRESULT(0)
             }
             WM_CAPTURECHANGED | WM_CANCELMODE => {
+                CLOSE_PRESSED.set(false);
                 finish_drag(hwnd);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }

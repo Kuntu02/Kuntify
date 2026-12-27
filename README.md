@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.11-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.11"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.12-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.12"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuntu02/Kuntify?style=flat-square" alt="MIT license"></a>
@@ -72,7 +72,7 @@ Kuntify is not affiliated with Spotify AB. It is a derivative of [Rustify](https
 
 ## Download
 
-[**Download Kuntify for Windows x64**](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.11/Kuntify.exe) · [Release notes and checksums](https://github.com/Kuntu02/Kuntify/releases/tag/windows-exe-0.2.0-alpha.11) · [Монгол заавар](BUILD.md)
+[**Download Kuntify for Windows x64**](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.12/Kuntify.exe) · [Release notes and checksums](https://github.com/Kuntu02/Kuntify/releases/tag/windows-exe-0.2.0-alpha.12) · [Монгол заавар](BUILD.md)
 
 This is a portable application. If you use alpha.8, close both windows and replace the old executable once. Your sign-in and settings stay in place. Earlier copies had update checks disabled.
 

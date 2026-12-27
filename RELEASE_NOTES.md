@@ -1,3 +1,11 @@
+# Kuntify 0.2.0-alpha.12
+
+## What’s new
+
+- **Main window** Close the main window with × and keep listening in the mini player.
+- **Mini player** Its × leaves the main window where it was, even if minimized or hidden. Use the back arrow to show the main window.
+- **Reopen** After closing the mini player, use the Mini player button or Ctrl+Shift+M to bring it back.
+
 # Kuntify 0.2.0-alpha.11
 
 ## What’s new

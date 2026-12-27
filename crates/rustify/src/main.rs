@@ -140,6 +140,19 @@ fn main_close_action(force: bool, mini: bool, setting: CloseBehavior) -> CloseAc
     else { CloseAction::Exit }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum AfterMini { LeaveMainAlone, ShowMain, Exit }
+
+// Only an explicit Back action from a still-open mini may restore the
+// main window. Closing the mini is never a request to show anything.
+fn after_mini(main_closed: bool, mini_open: bool, back: bool) -> AfterMini {
+    match (main_closed, mini_open, back) {
+        (true, false, _) => AfterMini::Exit,
+        (_, true, true) => AfterMini::ShowMain,
+        _ => AfterMini::LeaveMainAlone,
+    }
+}
+
 #[test]
 fn independent_close_buttons() {
     use CloseAction::*;
@@ -149,6 +162,14 @@ fn independent_close_buttons() {
     assert_eq!(main_close_action(false, false, CloseBehavior::MinimizeToTray), Tray);
     assert_eq!(main_close_action(true, true, CloseBehavior::MinimizeToTray), Exit);
     assert_eq!(main_close_action(true, true, CloseBehavior::Quit), Exit);
+    // Mini first. Visible, minimized and background main windows stay as-is.
+    assert_eq!(after_mini(false, false, false), AfterMini::LeaveMainAlone);
+    assert_eq!(after_mini(false, false, true), AfterMini::LeaveMainAlone);
+    // Main first. Keep playback alive until the other window also closes.
+    assert_eq!(after_mini(true, true, false), AfterMini::LeaveMainAlone);
+    assert_eq!(after_mini(true, false, false), AfterMini::Exit);
+    assert_eq!(after_mini(true, false, true), AfterMini::Exit);
+    assert_eq!(after_mini(true, true, true), AfterMini::ShowMain);
 }
 
 impl Kuntify {
@@ -267,9 +288,18 @@ impl Kuntify {
             while float_mini::poll().is_some() {}
         }
         self.publish_float();
-        if reveal {
-            self.reveal_main();
-            if let Some(ctx) = ctx { ctx.show_window(); }
+        match after_mini(self.waiting_for_mini, float_mini::is_open(), reveal) {
+            AfterMini::ShowMain => {
+                self.reveal_main();
+                if let Some(ctx) = ctx { ctx.show_window(); }
+            }
+            AfterMini::Exit => {
+                // The native wake also runs while the main window is hidden.
+                if let Some(ctx) = ctx {
+                    ctx.host_commands.push(HostCommand::Close);
+                }
+            }
+            AfterMini::LeaveMainAlone => {}
         }
     }
     fn pump_tray(&mut self, ctx: &mut Context) {
@@ -303,17 +333,18 @@ impl Kuntify {
                 }
             }
         }
+        if quit {
+            ctx.host_commands.push(HostCommand::Close);
+            return;
+        }
+        if show {
+            self.waiting_for_mini = false;
+        }
         self.pump_float(Some(ctx));
         if let Some(d) = self.desk.as_mut() {
             d.pump_hotkeys(ctx)
         }
         if show {
-            self.waiting_for_mini = false;
-        }
-        if quit || (self.waiting_for_mini && !float_mini::is_open()) {
-            self.waiting_for_mini = false;
-            ctx.host_commands.push(HostCommand::Close);
-        } else if show {
             ctx.show_window();
             tray::set_visible(true);
             if let Some(d) = self.desk.as_mut() {
@@ -812,21 +843,21 @@ impl App for Kuntify {
             } else {
                 d.shell(ctx, self.glow.unwrap());
                 if std::mem::take(&mut d.v.mini_requested) {
-                    float_mini::open(d.extra.mini_style);
+                    float_mini::open(d.extra.mini_style, false);
                     ctx.request_repaint();
                 }
                 let playing = d.audio.is_playing();
                 let app_open = self.window.as_ref().is_some_and(|w| {
                     w.is_visible() != Some(false) && w.is_minimized() != Some(true)
                 });
-                if d.extra.mini_auto && app_open && playing && !self.mini_was_playing && !float_mini::is_open() {
-                    float_mini::open(d.extra.mini_style);
+                if d.extra.mini_auto && app_open && playing && !self.mini_was_playing && !self.waiting_for_mini {
+                    float_mini::open(d.extra.mini_style, true);
                     ctx.request_repaint();
                 }
                 self.mini_was_playing = playing;
                 #[cfg(feature = "lab")]
                 if std::env::var_os("KUNTIFY_MINI").is_some() && !float_mini::is_open() {
-                    float_mini::open(d.extra.mini_style);
+                    float_mini::open(d.extra.mini_style, false);
                 }
             }
             d.windows(self.window.as_deref());
@@ -917,6 +948,9 @@ impl App for Kuntify {
                 CloseAction::Exit => {}
                 action => {
                     self.waiting_for_mini = action == CloseAction::KeepMini;
+                    // An unpinned player may have been covered by the main
+                    // window. Raise it without changing its saved pin setting.
+                    float_mini::raise_if_open();
                     ctx.hide_window();
                     tray::set_visible(false);
                     ctx.request_repaint();
