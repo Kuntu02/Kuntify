@@ -101,9 +101,7 @@ pub struct Scene<'a> {
     pub logo: RectI,
     pub look: u8,
     pub logo_hover: bool,
-    pub welcome_cover: f32,
-    pub welcome_content: f32,
-    pub welcome_scale: f32,
+    pub welcome: Option<crate::welcome::Frame>,
 }
 
 struct Fonts {
@@ -124,6 +122,12 @@ fn fonts() -> &'static Mutex<Fonts> {
         system
             .db_mut()
             .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Bold.ttf").to_vec());
+        system
+            .db_mut()
+            .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Extrabold.ttf").to_vec());
+        system
+            .db_mut()
+            .load_font_data(include_bytes!("../../../assets/fonts/SpotifyMixUITitle-Cyrl-Extrabold.ttf").to_vec());
         Mutex::new(Fonts {
             system,
             cache: SwashCache::new(),
@@ -785,73 +789,131 @@ pub fn render(scene: &Scene) -> Option<Pixmap> {
             );
         }
     }
-    if scene.welcome_cover > 0.01 {
-        draw_welcome(&mut pix, scene, x, y, w, h, radius);
+    if let Some(frame) = scene.welcome {
+        draw_welcome(&mut pix, scene, x, y, w, h, radius, frame);
     }
     punch_round(&mut pix, x, y, w, h, radius);
     Some(pix)
 }
 
-fn draw_welcome(pix: &mut Pixmap, scene: &Scene, x: f32, y: f32, w: f32, h: f32, radius: f32) {
-    let cover = scene.welcome_cover.clamp(0., 1.);
-    let content = scene.welcome_content.clamp(0., 1.);
-    let (left, right) = accent_gradient(scene.accent, scene.look);
-    fill_grad_h(pix, x, y, w, h, radius, rgba(left, cover), rgba(right, cover));
-    let compact = h < 150. * scene.dpi;
-    let logo_side = ((if compact { 26. } else { 84. }) * scene.dpi * scene.welcome_scale).max(8.);
-    let text_size = (if compact { 13. } else { 16. }) * scene.dpi;
-    let gap = (if compact { 3. } else { 8. }) * scene.dpi;
-    let block_h = logo_side + gap + text_size * 1.4;
-    let logo_top = y + (h - block_h) * 0.5;
-    let logo_left = x + (w - logo_side) * 0.5;
-    if let Some((lw, lh, mut px)) =
-        crate::logo::fit_rgba(logo_side.round().max(1.) as u32, logo_side.round().max(1.) as u32)
-    {
+fn draw_welcome(
+    pix: &mut Pixmap,
+    scene: &Scene,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    frame: crate::welcome::Frame,
+) {
+    let (left, right, ink) = crate::welcome::colors(scene.accent, scene.dark);
+    fill_grad_h(
+        pix,
+        x,
+        y,
+        w,
+        h,
+        radius,
+        rgba(left, frame.cover),
+        rgba(right, frame.cover),
+    );
+    let d = scene.dpi;
+    let compact = h < 148. * d;
+    let size = if compact {
+        (w * 0.07).min(d * 25.).min(h * 0.48)
+    } else {
+        (w * 0.10).min(d * 36.).min(h * 0.16)
+    };
+    let slot = if compact {
+        (h * 0.64).min(46. * d)
+    } else {
+        (h * 0.37).min(100. * d).min(0.33 * w)
+    };
+    let gap = if compact { 8. * d } else { size * 0.54 };
+    let line = size * 1.24;
+    let inset = (w * 0.045).min(24. * d);
+    let center_y = y + h * 0.5;
+    let (cx, cy) = if compact {
+        (x + inset + slot * 0.5, center_y)
+    } else {
+        (x + w * 0.5, center_y - line - gap * 0.5)
+    };
+    let side = (slot * frame.scale).round().max(1.) as u32;
+    if let Some((lw, lh, mut px)) = crate::logo::fit_rgba(side, side) {
         for p in px.chunks_exact_mut(4) {
-            p[3] = ((p[3] as f32) * content).round() as u8;
+            p[3] = (p[3] as f32 * frame.logo).round() as u8;
         }
+        let l = (cx - side as f32 * 0.5).round() as i32;
+        let t = (cy - side as f32 * 0.5).round() as i32;
         blit_art(
             pix,
             RectI {
-                l: logo_left.round() as i32,
-                t: logo_top.round() as i32,
-                r: (logo_left + logo_side).round() as i32,
-                b: (logo_top + logo_side).round() as i32,
+                l,
+                t,
+                r: l + side as i32,
+                b: t + side as i32,
             },
             (lw, lh, &px),
-            logo_side * 0.5,
+            side as f32 * 0.5,
         );
     }
-    let ink = if scene.look == 2 { 0x141414 } else { 0xffffff };
-    let text_top = logo_top + logo_side + gap;
-    draw_welcome_text(
-        pix,
-        RectI {
-            l: (x + 8. * scene.dpi) as i32,
-            t: text_top as i32,
-            r: (x + w - 8. * scene.dpi) as i32,
-            b: (text_top + text_size * 1.5) as i32,
-        },
-        crate::welcome::TEXT,
-        text_size,
-        ink,
-        content,
-    );
+    let rise = size * frame.rise * 0.43;
+    let mut label = |text: &str, start: f32, y: f32| {
+        let t = (y + rise).round() as i32;
+        let rc = RectI {
+            l: start.round() as i32,
+            r: (x + w - inset).round() as i32,
+            t,
+            b: t + line.ceil() as i32,
+        };
+        draw_welcome_text(pix, rc, text, size, ink, frame.title);
+    };
+    if compact {
+        label(crate::welcome::TEXT, cx + slot * 0.5 + gap, center_y - line * 0.5);
+    } else {
+        let (a, b) = crate::welcome::TEXT
+            .split_once(' ')
+            .unwrap_or((crate::welcome::TEXT, ""));
+        let top = cy + slot * 0.5 + gap;
+        label(a, x + inset, top);
+        label(b, x + inset, top + line);
+    }
 }
 
-fn draw_welcome_text(pix: &mut Pixmap, rc: RectI, text: &str, size: f32, color: u32, alpha: f32) {
+fn draw_welcome_text(pix: &mut Pixmap, rc: RectI, text: &str, mut size: f32, color: u32, alpha: f32) {
     if rc.empty() || text.is_empty() || alpha <= 0.01 {
         return;
     }
     let Ok(mut fonts) = fonts().lock() else { return };
     let mut buffer = Buffer::new(&mut fonts.system, Metrics::new(size, size * 1.25));
-    buffer.set_size(Some(rc.w()), Some(rc.h()));
+    buffer.set_wrap(cosmic_text::Wrap::None);
+    buffer.set_size(None, None);
+    // Both title fonts are subsets. An implicit fallback for the Latin
+    // prefix would use a regular system font on some computers.
     let attrs = Attrs::new()
-        .family(Family::Name("Spotify Mix UI Title Cyrillic"))
-        .weight(Weight::BOLD);
-    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        .family(Family::Name("Spotify Mix UI Title"))
+        .weight(Weight(800));
+    let cyr = attrs.clone().family(Family::Name("Spotify Mix UI Title Cyrillic"));
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut latin = text.starts_with(|c: char| c.is_ascii());
+    for (i, c) in text.char_indices() {
+        if latin != c.is_ascii() {
+            spans.push((&text[start..i], if latin { attrs.clone() } else { cyr.clone() }));
+            start = i;
+            latin = c.is_ascii();
+        }
+    }
+    spans.push((&text[start..], if latin { attrs.clone() } else { cyr }));
+    buffer.set_rich_text(spans, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut fonts.system, false);
-    let width = buffer.layout_runs().map(|run| run.line_w).fold(0., f32::max);
+    let mut width = buffer.layout_runs().map(|run| run.line_w).fold(0., f32::max);
+    if width > rc.w() - 2. {
+        size = (size * (rc.w() - 2.) / width).max(1.);
+        buffer.set_metrics(Metrics::new(size, size * 1.25));
+        buffer.shape_until_scroll(&mut fonts.system, false);
+        width = buffer.layout_runs().map(|run| run.line_w).fold(0., f32::max);
+    }
     let shift = ((rc.w() - width) * 0.5).max(0.);
     let fg = TextColor::rgba(
         ((color >> 16) & 255) as u8,

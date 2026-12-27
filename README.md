@@ -1,6 +1,3 @@
-> **Kuntify 0.2.0-alpha.9 · Windows x64**  
-> Энэ архив дахь локал хувилбарыг хөрвүүлэх болон мини тоглуулагчийг ашиглах зааврыг [BUILD.md](BUILD.md) файлаас үзээрэй. Доорх төслийн өмнөх тайлбар дахь татах холбоосууд энэ хувилбарт хамаарахгүй.
-
 <p align="center">
   <img src="assets/kuntify_logo.png" width="104" alt="Kuntify logo">
 </p>
@@ -18,10 +15,10 @@
 </p>
 
 <p align="center">
-  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.6-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.6"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/release-0.2.0--alpha.10-5A67D8?style=flat-square" alt="Kuntify 0.2.0-alpha.10"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-5A67D8?style=flat-square" alt="Platforms: Windows, Linux, macOS">
   <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust 2021">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Davidonchik/rustify?style=flat-square" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kuntu02/Kuntify?style=flat-square" alt="MIT license"></a>
   <a href="https://buymeacoffee.com/Davidonchik"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&amp;logo=buymeacoffee&amp;logoColor=black" alt="Buy Me a Coffee"></a>
   <a href="https://t.me/rustify_official"><img src="https://img.shields.io/badge/Telegram-@rustify__official-26A5E4?style=flat-square&amp;logo=telegram&amp;logoColor=white" alt="Telegram: @rustify_official"></a>
 </p>
@@ -75,88 +72,11 @@ Kuntify is not affiliated with Spotify AB. It is a derivative of [Rustify](https
 
 ## Download
 
-Windows builds from this tree are written to `dist/windows/` by `scripts/package-windows.ps1`: a portable `Kuntify-*-windows-x86_64.exe` and a Setup exe. They are not published on the upstream Rustify release page. Spotify Premium is typically required for playback. Unsigned builds can trigger SmartScreen.
+[**Download Kuntify for Windows x64**](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.10/Kuntify.exe) · [Release notes and checksums](https://github.com/Kuntu02/Kuntify/releases/tag/windows-exe-0.2.0-alpha.10) · [Монгол заавар](BUILD.md)
 
-<!-- downloads:start -->
-<table align="center">
-  <tr>
-    <td align="center" valign="top" width="30%">
-      <br>
-      <img src="docs/downloads/windows.svg" width="60" alt=""><br>
-      <strong>Windows</strong><br>
-      <sub>x64 · Setup</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-windows-x86_64-Setup.exe"><img src="docs/downloads/download.svg" width="154" alt="Download Kuntify for Windows"></a>
-      <br><br>
-      <a href="#windows-installation">How to install</a>
-    </td>
-    <td align="center" valign="top" width="30%">
-      <br>
-      <img src="docs/downloads/macos.svg" width="60" alt=""><br>
-      <strong>macOS</strong><br>
-      <sub>Apple silicon &amp; Intel · 12+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-macos-universal.dmg"><img src="docs/downloads/download.svg" width="154" alt="Download Kuntify for macOS (DMG)"></a>
-      <br><br>
-      <a href="MACOS.md#running-on-a-mac">First launch</a>
-    </td>
-    <td align="center" valign="top" width="40%">
-      <br>
-      <img src="docs/downloads/linux.svg" width="60" alt=""><br>
-      <strong>Linux</strong><br>
-      <sub>x86_64 · glibc 2.39+</sub><br><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb"><b>Ubuntu / Debian</b> · DEB</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm"><b>Fedora</b> · RPM</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst"><b>Arch / Manjaro</b> · PKG</a><br>
-      <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-x86_64.AppImage"><b>Other distros</b> · AppImage</a>
-    </td>
-  </tr>
-</table>
+This is a portable application. If you use alpha.8, close both windows and replace the old executable once. Your sign-in and settings stay in place. Earlier copies had update checks disabled.
 
-<p align="center">
-  <a href="https://github.com/Davidonchik/rustify/releases/tag/v0.1.8">Kuntify 0.1.8</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-windows-x86_64.exe">Windows portable</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-macos-universal.zip">macOS ZIP</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-linux-x86_64.tar.gz">Linux tar.gz</a>
-  &nbsp;·&nbsp; <a href="https://github.com/Davidonchik/rustify/releases/download/v0.1.8/SHA256SUMS.txt">SHA-256 checksums</a>
-</p>
-
-<details>
-<summary><strong>Linux terminal commands</strong> · Download and install by distribution</summary>
-
-Choose one block. The packages add Kuntify to your application menu. AppImage runs from the folder where you save it.
-
-**Ubuntu 24.04+ / Debian 13+**
-
-```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify_0.1.8_amd64.deb &&
-sudo apt install ./rustify_0.1.8_amd64.deb
-```
-
-**Fedora**
-
-```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1.x86_64.rpm &&
-sudo dnf install ./rustify-0.1.8-1.x86_64.rpm
-```
-
-**Arch Linux / Manjaro**
-
-```sh
-curl -fLO https://github.com/Davidonchik/rustify/releases/download/v0.1.8/rustify-0.1.8-1-x86_64.pkg.tar.zst &&
-sudo pacman -U ./rustify-0.1.8-1-x86_64.pkg.tar.zst
-```
-
-**AppImage** · No root access required
-
-```sh
-curl -fLo Kuntify.AppImage https://github.com/Davidonchik/rustify/releases/download/v0.1.8/Kuntify-0.1.8-x86_64.AppImage &&
-chmod +x Kuntify.AppImage &&
-./Kuntify.AppImage
-```
-
-For a per-user installation, extract the Linux tar.gz and run `./install.sh` inside the extracted folder. See the [Linux guide](LINUX.md) for runtime dependencies and build instructions.
-
-</details>
-<!-- downloads:end -->
+Starting with alpha.10, Kuntify checks this repository after sign-in and hourly while the main window is active. You can also use **Check for updates** in Settings. Choose **Update Now** to download, then **Update & Restart** to apply the verified file. **Not Now** keeps your current version running.
 
 ### NixOS / Nix (flake)
 
@@ -217,7 +137,7 @@ The packages share the desktop entry, icon, and AppStream metainfo for `kuntify.
 
 Open the Discord desktop app and enable **Settings → Discord Rich Presence → Share listening activity** in Kuntify. Kuntify uses its registered Discord application (`1583970475883626640`) through [Discord's desktop RPC](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#rich-presence-without-authentication). No bot token or separate launcher is needed.
 
-The activity shows the title, artist, and playback progress. For public Spotify tracks and episodes, click the title or cover art to open Spotify. The **GitHub** button opens the [Kuntify repository](https://github.com/Davidonchik/rustify). Discord only shows this button to other viewers. Pausing or stopping playback clears the activity. Resuming restores it at the current track position. Discord's Activity Privacy settings control who can see it.
+The activity shows the title, artist, and playback progress. For public Spotify tracks and episodes, click the title or cover art to open Spotify. The **GitHub** button opens the [Kuntify repository](https://github.com/Kuntu02/Kuntify). Discord only shows this button to other viewers. Pausing or stopping playback clears the activity. Resuming restores it at the current track position. Discord's Activity Privacy settings control who can see it.
 
 **Show in Discord as** chooses whose activity Discord shows:
 

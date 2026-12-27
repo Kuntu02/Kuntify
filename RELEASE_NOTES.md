@@ -1,3 +1,11 @@
+# Kuntify 0.2.0-alpha.10
+
+## What’s new
+
+- **Welcome** Large, bold letters ease into view and stay readable in both themes.
+- **Mini player** Click the K to change its theme independently. Right-click and choose Theme to match the main window again.
+- **Windows** Close either window with its own ×. The other stays open.
+
 # Kuntify 0.2.0-alpha.6
 
 There are two themes, dark and light. Each of the six colors has a dark gradient and a light gradient, and the panels follow that tint. The moon and sun button only switches light and dark. The Kuntify wordmark is green and larger, and the header sits below the window edge. The first launch switches the interface to Kazakh. Mongolian and English stay in Settings. The compact mini player is the 382×76 pill, with a fixed waveform. Closing the main window leaves the mini player open, and its close button appears when the pointer is over it. The welcome splash lasts 4 seconds, and the 4-second startup chime plays on every fresh launch.

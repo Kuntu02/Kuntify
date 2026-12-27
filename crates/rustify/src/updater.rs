@@ -12,19 +12,25 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API: &str = "https://api.github.com/repos/Davidonchik/rustify/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/Kuntu02/Kuntify/releases?per_page=30";
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
 struct AssetJson {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
     size: u64,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
 struct ReleaseJson {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -116,48 +122,71 @@ fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| format!("network client: {e}"))
 }
 
+// GitHub's "latest" endpoint excludes prereleases. Both the project's
+// Windows tags and standard version tags must work on the alpha channel.
+fn release_version(tag: &str) -> Option<semver::Version> {
+    let version = tag.strip_prefix("windows-exe-").or_else(|| tag.strip_prefix('v')).unwrap_or(tag);
+    let parsed = semver::Version::parse(version).ok()?;
+    parsed.build.is_empty().then_some(parsed)
+}
+
+fn candidate<'a>(releases: &'a [ReleaseJson], current: &str) -> Option<(String, &'a ReleaseJson, &'a AssetJson)> {
+    let current = release_version(current)?;
+    releases.iter().filter_map(|release| {
+        let v = release_version(&release.tag_name)?;
+        if release.draft || v <= current || (current.pre.is_empty() && (release.prerelease || !v.pre.is_empty())) {
+            return None;
+        }
+        let wanted = asset_name(&v.to_string());
+        let asset = release.assets.iter().find(|a| a.name == wanted)
+            .or_else(|| release.assets.iter().find(|a| cfg!(windows) && a.name == "Kuntify.exe"))?;
+        Some((v, release, asset))
+    }).max_by(|a, b| a.0.cmp(&b.0)).map(|(v, r, a)| (v.to_string(), r, a))
+}
+
+fn trusted_asset(release: &ReleaseJson, asset: &AssetJson, limit: u64) -> Result<(), String> {
+    let expected = format!("https://github.com/Kuntu02/Kuntify/releases/download/{}/{}", release.tag_name, asset.name);
+    if asset.size == 0 || asset.size > limit || asset.browser_download_url != expected {
+        return Err("Invalid Kuntify release asset".into());
+    }
+    Ok(())
+}
+
+fn asset_digest(asset: &AssetJson) -> Option<String> {
+    let hash = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+}
+
 fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
     let client = http_client(18)?;
-    let release: ReleaseJson = client
+    let releases: Vec<ReleaseJson> = client
         .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .header("Cache-Control", "no-cache")
         .send()
-        .map_err(|e| format!("update check: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("update check: {e}"))?
-        .json()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
         .map_err(|e| format!("update check: {e}"))?;
-    if !version_newer(&release.tag_name, CURRENT_VERSION) {
+    let Some((version, release, asset)) = candidate(&releases, CURRENT_VERSION) else {
         return Ok(None);
-    }
-    let tag = release.tag_name.trim().to_string();
-    let version = tag.trim_start_matches(['v', 'V']).to_string();
-    let wanted = asset_name(&version);
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == wanted)
-        .ok_or_else(|| format!("release {} has no asset {wanted}", release.tag_name))?;
-    if asset.size == 0 || asset.size > MAX_UPDATE_BYTES {
-        return Err(tr("release asset has an invalid size").into());
-    }
-    let sums_asset = release
-        .assets
-        .iter()
-        .find(|a| a.name == "SHA256SUMS.txt")
-        .ok_or(tr("release has no SHA256SUMS.txt"))?;
-    let sums = client
-        .get(&sums_asset.browser_download_url)
-        .send()
-        .map_err(|e| format!("checksum download: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("checksum download: {e}"))?
-        .text()
-        .map_err(|e| format!("checksum download: {e}"))?;
-    let sha256 = checksum_from_sums(&sums, &asset.name)
-        .ok_or_else(|| format!("no checksum for {}", asset.name))?;
-    let _ = tag;
+    };
+    trusted_asset(release, asset, MAX_UPDATE_BYTES)?;
+    let digest = asset_digest(asset);
+    let sha256 = if let Some(sums) = release.assets.iter().find(|a| a.name == "SHA256SUMS.txt") {
+        trusted_asset(release, sums, 1024 * 1024)?;
+        let mut text = String::new();
+        client.get(&sums.browser_download_url).send()
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("checksum download: {e}"))?
+            .take(sums.size + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+        let hash = checksum_from_sums(&text, &asset.name).ok_or("Missing Kuntify checksum")?;
+        if text.len() as u64 != sums.size || digest.is_some_and(|d| d != hash) {
+            return Err(tr("Update checksum mismatch").into());
+        }
+        hash
+    } else {
+        digest.ok_or(tr("release has no SHA256SUMS.txt"))?
+    };
     Ok(Some(UpdateRelease {
         version,
         asset: asset.name.clone(),
@@ -757,6 +786,7 @@ struct Transfer {
 }
 
 pub struct Updater {
+    next_check: Option<std::time::Instant>,
     check_rx: Option<Receiver<Result<Option<UpdateRelease>, String>>>,
     manual: bool,
     offer: Option<UpdateRelease>,
@@ -775,6 +805,7 @@ impl Default for Updater {
     fn default() -> Self {
         Self {
             check_rx: None,
+            next_check: None,
             manual: false,
             offer: None,
             transfer: None,
@@ -799,18 +830,10 @@ impl Drop for Updater {
 
 impl Updater {
     pub fn check(&mut self, manual: bool) {
-        // Kuntify does not install upstream Rustify releases.
-        if !manual {
-            return;
-        }
-        self.status = tr("Updates come from this Kuntify build, not from Rustify.").into();
-        self.failed = Some(self.status.clone());
-        return;
-        #[allow(unreachable_code)]
         if self.check_rx.is_some() || self.transfer.is_some() {
             return;
         }
-        if self.offer.is_some() && self.closing_at.is_none() && manual {
+        if self.offer.is_some() && self.closing_at.is_none() {
             return;
         }
         if self.closing_at.is_some() {
@@ -821,6 +844,7 @@ impl Updater {
         self.ready = None;
         self.status = tr("Checking for updates…").into();
         self.manual = manual;
+        self.next_check = Some(std::time::Instant::now() + Duration::from_secs(3600));
         let (tx, rx) = mpsc::channel();
         self.check_rx = Some(rx);
         std::thread::spawn(move || {
@@ -921,6 +945,18 @@ impl Updater {
 
     pub fn show(&mut self, ctx: &mut Context, reduce: bool) -> bool {
         let now = ctx.time;
+        // Startup starts the first check. Keep an open session current without
+        // replacing any pending offer, download or user-initiated restart.
+        if !self.restarting && self.offer.is_none() && self.check_rx.is_none() {
+            if let Some(deadline) = self.next_check {
+                let wait = deadline.saturating_duration_since(std::time::Instant::now());
+                if wait.is_zero() {
+                    self.check(false);
+                } else {
+                    ctx.request_repaint_after(wait);
+                }
+            }
+        }
         // Poll the background update check.
         if self.check_rx.is_some() {
             let polled = match self.check_rx.as_ref().unwrap().try_recv() {
@@ -1573,6 +1609,45 @@ mod tests {
         assert!(include_str!("../../../RELEASE_NOTES.md")
             .starts_with(&format!("# Kuntify {CURRENT_VERSION}")));
         assert!((1..=3).contains(&highlights().count()));
+    }
+
+    #[test]
+    fn update_feed_selects_the_right_platform_and_channel() {
+        let mk = |tag: &str, file: &str, draft: bool| ReleaseJson {
+            tag_name: tag.into(), prerelease: tag.contains("alpha"), draft,
+            assets: vec![AssetJson {
+                name: file.into(), size: 42, digest: Some(format!("sha256:{}", "0".repeat(64))),
+                browser_download_url: format!("https://github.com/Kuntu02/Kuntify/releases/download/{tag}/{file}"),
+            }],
+        };
+        let mut list = vec![
+            mk("windows-exe-0.2.0-alpha.9", &asset_name("0.2.0-alpha.9"), false),
+            mk("v0.2.0-alpha.10", &asset_name("0.2.0-alpha.10"), false),
+            mk("v0.2.0-alpha.11", &asset_name("0.2.0-alpha.11"), true),
+            mk("v3.0.0", "unrelated-setup.exe", false),
+            mk("v1.2.3/../path", &asset_name("1.2.3"), false),
+        ];
+        let (v, r, a) = candidate(&list,"0.2.0-alpha.8").unwrap();
+        assert_eq!(v,"0.2.0-alpha.10");
+        assert!(trusted_asset(r,a,42).is_ok());
+        assert!(trusted_asset(r,a,41).is_err());
+        assert_eq!(asset_digest(a),Some("0".repeat(64)));
+        assert!(candidate(&list,"0.2.0-alpha.10").is_none());
+        assert!(candidate(&list,"0.1.0").is_none());
+        let fake = mk("v1.0.0", &asset_name("1.0.0"),false);
+        assert!(trusted_asset(&fake,a,42).is_err());
+        list.push(fake);
+        assert_eq!(candidate(&list,"0.1.0").unwrap().0,"1.0.0");
+        if cfg!(windows) {
+            let single = [mk("windows-exe-0.2.0-alpha.10","Kuntify.exe",false)];
+            assert_eq!(candidate(&single,"0.2.0-alpha.8").unwrap().0,"0.2.0-alpha.10");
+        }
+    }
+
+    #[test]
+    #[ignore = "contacts the public Kuntify release feed"]
+    fn live_feed() {
+        assert!(fetch_latest().is_ok());
     }
 
     #[test]

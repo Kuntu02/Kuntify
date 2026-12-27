@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "rustify"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
@@ -3316,6 +3316,7 @@ dependencies = [
  "rust_h264",
  "rustify-core",
  "rustify-player",
+ "semver",
  "serde",
  "serde_json",
  "tiny-skia 0.12.0",
@@ -3330,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-audio"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "claxon",
  "cpal",
@@ -3344,7 +3345,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-cli"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3356,7 +3357,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-core"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3376,7 +3377,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-player"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "rustify-audio",
  "rustify-core",
@@ -3387,7 +3388,7 @@ dependencies = [
 
 [[package]]
 name = "rustify-proto"
-version = "0.2.0-alpha.9"
+version = "0.2.0-alpha.10"
 dependencies = [
  "serde",
  "serde_json",

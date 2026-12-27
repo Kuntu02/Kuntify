@@ -208,7 +208,9 @@ mod imp {
     fn set_mini_theme(hwnd: HWND, dark: Option<bool>) {
         MINI_DARK.set(dark);
         save_place(hwnd);
-        unsafe { let _ = InvalidateRect(Some(hwnd), None, false); }
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
     }
     static TIMER_MS: AtomicU32 = AtomicU32::new(3000);
     static STARTED: AtomicBool = AtomicBool::new(false);
@@ -1426,7 +1428,10 @@ mod imp {
 
         #[test]
         fn mini_theme_can_follow_or_override_without_changing_main() {
-            let main = Snapshot { dark: true, ..Snapshot::default() };
+            let main = Snapshot {
+                dark: true,
+                ..Snapshot::default()
+            };
             MINI_DARK.set(None);
             assert!(mini_dark(main.dark));
             assert!(!mini_dark(false));
@@ -1437,6 +1442,34 @@ mod imp {
             assert!(mini_dark(false));
             MINI_DARK.set(None);
             assert!(!mini_dark(false));
+        }
+
+        #[test]
+        fn render_mini_welcome() {
+            for (w, h, dpi) in [
+                (300, 56, 1.),
+                (375, 70, 1.25),
+                (450, 588, 1.25),
+                (300, 150, 1.),
+                (540, 160, 1.25),
+            ] {
+                for dark in [false, true] {
+                    let snap = Snapshot {
+                        style: 6,
+                        accent: 0xfacc15,
+                        dark,
+                        ..Snapshot::default()
+                    };
+                    let frame = render_frame(w, h, dpi, &snap, crate::welcome::curve(1200, false)).unwrap();
+                    assert_eq!(frame.pixel(0, 0).unwrap().alpha(), 0);
+                    assert_eq!(frame.pixel(w as u32 / 2, h as u32 / 2).unwrap().alpha(), 255);
+                    if let Some(dir) = std::env::var_os("KUNTIFY_PREVIEW_DIR") {
+                        frame
+                            .save_png(std::path::Path::new(&dir).join(format!("welcome-{w}-{h}-{dark}.png")))
+                            .unwrap();
+                    }
+                }
+            }
         }
 
         #[test]
@@ -1679,7 +1712,11 @@ mod imp {
                 (21, Some(false), "Light"),
             ] {
                 let label = wide(crate::i18n::tr(label));
-                let flags = if MINI_DARK.get() == choice { MF_STRING | MF_CHECKED } else { MF_STRING };
+                let flags = if MINI_DARK.get() == choice {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                };
                 let _ = AppendMenuW(theme, flags, id, PCWSTR(label.as_ptr()));
             }
             let title = wide(crate::i18n::tr("Theme"));
