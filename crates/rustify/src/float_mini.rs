@@ -646,8 +646,12 @@ mod imp {
     fn raise(w: HWND) {
         let level = if PINNED.load(Ordering::Relaxed) {
             HWND_TOPMOST
-        } else {
+        } else if topmost(w) {
             HWND_NOTOPMOST
+        } else {
+            // NOTOPMOST does nothing for an already unpinned window.
+            // A second click on Mini should reveal it above the main player.
+            HWND_TOP
         };
         unsafe {
             let _ = SetWindowPos(w, Some(level), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

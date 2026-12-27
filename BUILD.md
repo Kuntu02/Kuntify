@@ -1,8 +1,8 @@
-# Kuntify 0.2.0-alpha.10
+# Kuntify 0.2.0-alpha.11
 
 ## Windows дээр шинэчлэх
 
-[Kuntify.exe татах](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.10/Kuntify.exe) · [Хувилбарууд](https://github.com/Kuntu02/Kuntify/releases)
+[Kuntify.exe татах](https://github.com/Kuntu02/Kuntify/releases/download/windows-exe-0.2.0-alpha.11/Kuntify.exe) · [Хувилбарууд](https://github.com/Kuntu02/Kuntify/releases)
 
 Alpha.8 хувилбарт шинэчлэлт шалгах үйлдэл идэвхгүй байсан. Хоёр цонхоо хааж, хуучин Kuntify.exe файлаа шинэ файлаар нэг удаа солиод нээнэ. Бүртгэл, тохиргоо хэвээр үлдэнэ.
 
